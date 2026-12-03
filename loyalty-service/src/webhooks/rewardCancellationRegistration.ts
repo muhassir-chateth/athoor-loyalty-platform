@@ -7,7 +7,7 @@ type Subscription = { uri: string; format: string; includeFields: string[] | nul
 type Transport = Pick<ShopifyGraphqlTransport, "request">;
 
 export async function ensureRewardCancellationSubscription(
-  shop: string, token: string, transport?: Transport,
+  shop: string, token: string, transport?: Transport, requireProductWrite = false,
 ): Promise<void> {
   if (shop !== MANUAL_REWARDS_LIVE_SHOP) throw new Error("Unexpected production Shopify store");
   const fetchWithTimeout: FetchLike = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(5000) });
@@ -26,6 +26,9 @@ export async function ensureRewardCancellationSubscription(
   if (identity.myshopifyDomain !== shop || identity.plan.partnerDevelopment ||
       !currentAppInstallation.accessScopes.some(({ handle }) => handle === "write_draft_orders")) {
     throw new Error("Production draft permission is unavailable");
+  }
+  if (requireProductWrite && !currentAppInstallation.accessScopes.some(({ handle }) => handle === "write_products")) {
+    throw new Error("Production product permission is unavailable");
   }
   const existing = webhookSubscriptions.nodes.filter(node => node.uri === CALLBACK);
   const isExpected = (node: Subscription) =>

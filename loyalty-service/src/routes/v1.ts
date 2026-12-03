@@ -1,3 +1,5 @@
+import { registerRewardCheckoutRoutes } from "./rewardCheckout.js";
+import type { RewardCheckoutService } from "../redemption/rewardCheckout.js";
 import type { FastifyInstance } from "fastify";
 import { registerCustomerScopeErrorHandler, requireCustomerScope } from "../auth/customerScope.js";
 import { z } from "zod";
@@ -96,6 +98,7 @@ export interface V1RouterOptions {
    * returns a not-found response until a real source is wired.
    */
   balanceSource?: CustomerBalanceSource;
+  rewardCheckout?: RewardCheckoutService;
   /**
    * Loads a page of a customer's ledger history + total count for
    * `GET /v1/history` (task 6.4). Defaults inside the history route to an empty
@@ -466,7 +469,8 @@ export async function v1Routes(app: FastifyInstance, opts: V1RouterOptions = {})
   // not injected (tests/local) the route retains the original 501 fallback so
   // existing behaviour/tests are unchanged; the real handler serves only once
   // deps are wired in index.ts.
-  const redeemDeps = opts.redeemDeps;
+  if (opts.rewardCheckout) registerRewardCheckoutRoutes(app, opts.rewardCheckout);
+  const redeemDeps = opts.rewardCheckout ? undefined : opts.redeemDeps;
   app.post(
     "/redeem",
     { preHandler: [createRedemptionRateLimiter(opts.redeemRateLimit)] },

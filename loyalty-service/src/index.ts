@@ -1,3 +1,6 @@
+import { createGuardedMarkdown } from "./redemption/guardedMarkdown.js";
+import { createRewardCheckoutService } from "./redemption/rewardCheckout.js";
+import { shopifyRewardCheckoutGateway } from "./shopify/rewardCheckoutGateway.js";
 import { ensureRewardCancellationSubscription } from "./webhooks/rewardCancellationRegistration.js";
 import { handleManualDraftDeleted, MANUAL_REWARDS_LIVE_SHOP, shopifyManualCancellationVerifier } from "./redemption/manualCancellationWebhook.js";
 import { buildApp } from "./app.js";
@@ -268,7 +271,31 @@ async function main(): Promise<void> {
   // through to the normal 401, exactly as today.
   let lazyEnroller: LazyEnrollmentGate | undefined;
 
+  const liveDraftCancellation = config.shopify.shopDomain === MANUAL_REWARDS_LIVE_SHOP
+    && config.rewardDraftCancellationEnabled;
+  const liveAdminToken = config.shopify.adminApiToken;
+  let cancellationReady = false;
+  let markdownReady = false;
+  if (liveDraftCancellation && liveAdminToken && config.shopify.webhookSecret) {
+    try {
+      await pool.query("SELECT draft_id FROM manual_reward_reservations LIMIT 0");
+      await pool.query("SELECT draft_id FROM manual_reward_reservation_lots LIMIT 0");
+      await ensureRewardCancellationSubscription(config.shopify.shopDomain, liveAdminToken);
+      cancellationReady = true;
+      await ensureRewardCancellationSubscription(config.shopify.shopDomain, liveAdminToken, undefined, true);
+      markdownReady = Boolean(config.admin.authSecret);
+    } catch {
+      // Keep customer redemption disabled when the live setup cannot be verified.
+    }
+  }
+  const checkoutGateway = markdownReady && liveAdminToken && process.env.LIVE_GUARDED_REWARD_CHECKOUT === "true"
+    ? shopifyRewardCheckoutGateway(config.shopify.shopDomain, liveAdminToken)
+    : undefined;
+
   const app = buildApp(config, {
+    rewardCheckout: checkoutGateway ? createRewardCheckoutService(transactor, ledgerRepo, checkoutGateway) : undefined,
+    guardedMarkdown: checkoutGateway ? createGuardedMarkdown(transactor, checkoutGateway) : undefined,
+    rewardCheckoutReadiness: liveDraftCancellation ? { cancellationReady, markdownReady } : undefined,
     webhookEventStore,
     webhookEnqueuer: new PgBossWebhookEnqueuer(boss),
     // Pg-backed 24-hour idempotency store (Req 9.6/9.7, task 14). On zero-cost
@@ -691,7 +718,6 @@ async function main(): Promise<void> {
   // enqueuer is wired (Admin token present), a balance-affecting outcome also
   // enqueues a cache refresh for the affected customer (Req 13.1). The queue was
   // created above.
-  const liveDraftCancellation = shopDomain === MANUAL_REWARDS_LIVE_SHOP && config.rewardDraftCancellationEnabled;
   const verifyManualCancellation = liveDraftCancellation && adminApiToken
     ? shopifyManualCancellationVerifier(adminApiToken, shopDomain)
     : undefined;
@@ -742,17 +768,8 @@ async function main(): Promise<void> {
   });
 
   if (liveDraftCancellation) {
-    try {
-      if (!adminApiToken || !config.shopify.webhookSecret) throw new Error("Missing Shopify credentials");
-      // Check both tables the worker relies on before asking Shopify to deliver events.
-      await pool.query("SELECT draft_id FROM manual_reward_reservations LIMIT 0");
-      await pool.query("SELECT draft_id FROM manual_reward_reservation_lots LIMIT 0");
-      await ensureRewardCancellationSubscription(shopDomain, adminApiToken);
-      app.log.info("Live rewards cancellation subscription verified");
-    } catch (err) {
-      app.log.error({ errorType: err instanceof Error ? err.name : "UnknownError" },
-        "Live rewards cancellation setup could not be verified");
-    }
+    if (cancellationReady) app.log.info("Live rewards cancellation subscription verified");
+    else app.log.error("Live rewards cancellation setup could not be verified");
   }
 
   // (B) Daily expiry: FULL scan + pre-expiry notification sweep (Req 5.2–5.5).

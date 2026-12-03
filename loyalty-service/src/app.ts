@@ -1,3 +1,5 @@
+import type { GuardedMarkdown } from "./redemption/guardedMarkdown.js";
+import type { RewardCheckoutService } from "./redemption/rewardCheckout.js";
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import type { AppConfig } from "./config.js";
 import {
@@ -163,6 +165,9 @@ export interface AppDependencies {
    * router (which already accepts `balanceSource`).
    */
   balanceSource?: CustomerBalanceSource;
+  rewardCheckout?: RewardCheckoutService;
+  guardedMarkdown?: GuardedMarkdown;
+  rewardCheckoutReadiness?: { cancellationReady: boolean; markdownReady: boolean };
   /**
    * The Entitlement Resolver backing the VIP benefit surface (task 30,
    * Req 18.2/18.3/18.5/18.6). Production wires a {@link DbEntitlementResolver}
@@ -490,6 +495,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
       status: string;
       version: string;
       build?: { commit: string | null; deployedAt: string | null };
+      rewardsCheckout?: { cancellationReady: boolean; markdownReady: boolean; enabled: boolean };
       runtime?: { lazyEnrollmentFallbackEnabled: boolean; lazyEnrollerWired: boolean };
       authChain?: AuthChainCountersSnapshot;
       scheduling?: { overdue: OverdueJob[] };
@@ -521,6 +527,9 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
       commit: process.env.RENDER_GIT_COMMIT ?? process.env.GIT_COMMIT ?? null,
       deployedAt: process.env.RENDER_SERVICE_STARTED_AT ?? null,
     };
+    if (deps.rewardCheckoutReadiness) {
+      payload.rewardsCheckout = { ...deps.rewardCheckoutReadiness, enabled: deps.rewardCheckout !== undefined };
+    }
     payload.runtime = {
       lazyEnrollmentFallbackEnabled: config.enrollment.lazyFallbackEnabled,
       // Read at request time through the SAME deferred property the auth plugin
@@ -625,6 +634,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     tokenVerifier: deps.tokenVerifier,
     appProxySecret: config.shopify.appProxySecret,
     balanceSource: deps.balanceSource,
+    rewardCheckout: deps.rewardCheckout,
     entitlementResolver: deps.entitlementResolver,
     historySource: deps.historySource,
     portalOrderSource: deps.portalOrderSource,
@@ -676,6 +686,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
   // migration/reconciliation operation (Req 10.7) surfaces are added by
   // task 17.2, all behind injectable sources/services defaulting to in-memory.
   app.register(adminRoutes, {
+    guardedMarkdown: deps.guardedMarkdown,
     prefix: "/v1/admin",
     adminAuthenticator: deps.adminAuthenticator,
     adjustmentService: deps.adminAdjustmentService,

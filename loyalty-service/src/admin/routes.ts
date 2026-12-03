@@ -1,3 +1,4 @@
+import { GuardedMarkdownError, type GuardedMarkdown } from "../redemption/guardedMarkdown.js";
 /**
  * Admin management router (task 17.1, Requirements 10.1–10.4, 10.8, 10.9,
  * 15.3, 15.4).
@@ -88,6 +89,7 @@ export interface AdminRouterOptions {
    * denies all access until a real authenticator is wired.
    */
   adminAuthenticator?: AdminAuthenticator;
+  guardedMarkdown?: GuardedMarkdown;
   /**
    * Performs the manual adjustment / manual credit (Req 10.2–10.4). Defaults to
    * a functional in-memory service so the endpoints work without live Postgres;
@@ -199,6 +201,28 @@ function sendValidationError(reply: FastifyReply, error: z.ZodError): FastifyRep
 export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions = {}): Promise<void> {
   // Deny any admin tool access without an authenticated admin role (Req 10.1).
   registerAdminAuth(app, { authenticator: opts.adminAuthenticator });
+  const markdown = opts.guardedMarkdown;
+  if (markdown) {
+    const input = z.object({
+      variantId: z.string().regex(/^gid:\/\/shopify\/ProductVariant\/[1-9]\d{0,19}$/),
+      salePrice: z.string().regex(/^\d{1,6}(\.\d{1,2})?$/),
+    }).strict();
+    app.post("/operations/rewards-markdown", async (req, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const body = input.safeParse(req.body);
+      if (!body.success) return reply.code(400).send({ error: "invalid_markdown" });
+      try {
+        const result = await markdown(body.data.variantId, body.data.salePrice);
+        req.log.info({ variantId: body.data.variantId, ...result }, "Guarded reward markdown applied");
+        return result;
+      } catch (err) {
+        if (err instanceof GuardedMarkdownError) {
+          return reply.code(409).send({ error: "markdown_not_verified", message: err.message });
+        }
+        return reply.code(503).send({ error: "markdown_not_verified" });
+      }
+    });
+  }
 
   const service = opts.adjustmentService ?? new InMemoryAdminAdjustmentService();
   const customerLedgerSource =
