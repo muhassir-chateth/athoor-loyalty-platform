@@ -1,3 +1,5 @@
+import { ensureRewardCancellationSubscription } from "./webhooks/rewardCancellationRegistration.js";
+import { handleManualDraftDeleted, MANUAL_REWARDS_LIVE_SHOP, shopifyManualCancellationVerifier } from "./redemption/manualCancellationWebhook.js";
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { createPool } from "./db.js";
@@ -689,7 +691,14 @@ async function main(): Promise<void> {
   // enqueuer is wired (Admin token present), a balance-affecting outcome also
   // enqueues a cache refresh for the affected customer (Req 13.1). The queue was
   // created above.
+  const liveDraftCancellation = shopDomain === MANUAL_REWARDS_LIVE_SHOP && config.rewardDraftCancellationEnabled;
+  const verifyManualCancellation = liveDraftCancellation && adminApiToken
+    ? shopifyManualCancellationVerifier(adminApiToken, shopDomain)
+    : undefined;
   await registerWebhookProcessingWorker(boss, {
+    cancelManualReward: verifyManualCancellation
+      ? job => handleManualDraftDeleted(job, { repo: ledgerRepo, transactor, query: pool, verifyCancellation: verifyManualCancellation, shopDomain })
+      : undefined,
     repo: ledgerRepo,
     transactor,
     // Advance `webhook_events.status`/`processed_at` once dispatch completes so
@@ -731,6 +740,20 @@ async function main(): Promise<void> {
           "reconciliation will repair the display cache",
       ),
   });
+
+  if (liveDraftCancellation) {
+    try {
+      if (!adminApiToken || !config.shopify.webhookSecret) throw new Error("Missing Shopify credentials");
+      // Check both tables the worker relies on before asking Shopify to deliver events.
+      await pool.query("SELECT draft_id FROM manual_reward_reservations LIMIT 0");
+      await pool.query("SELECT draft_id FROM manual_reward_reservation_lots LIMIT 0");
+      await ensureRewardCancellationSubscription(shopDomain, adminApiToken);
+      app.log.info("Live rewards cancellation subscription verified");
+    } catch (err) {
+      app.log.error({ errorType: err instanceof Error ? err.name : "UnknownError" },
+        "Live rewards cancellation setup could not be verified");
+    }
+  }
 
   // (B) Daily expiry: FULL scan + pre-expiry notification sweep (Req 5.2–5.5).
   // Now that the `pre_expiry_notifications` migration exists, we wire the FULL

@@ -35,6 +35,7 @@
  * work belongs to the discount-code / metafield-cache workers, which run off the
  * request path (Req 13.2).
  */
+import { DRAFT_ORDERS_DELETE } from "./redemption/manualCancellationWebhook.js";
 import type { LedgerRepository, Queryable } from "./ledger/repository.js";
 import { WEBHOOK_PROCESS_QUEUE, type WebhookJob } from "./webhooks/enqueue.js";
 import { CUSTOMERS_CREATE_TOPIC, type SignupJobDeps } from "./earning/signup.js";
@@ -120,6 +121,7 @@ export interface WebhookProcessingDeps {
    * inside the same transaction as the order earning.
    */
   advanceReferralStage?: OrderJobDeps["advanceReferralStage"];
+  cancelManualReward?: (job: WebhookJob) => Promise<string | undefined>;
   /**
    * OPTIONAL observability hook for a FAILED cache-refresh enqueue (task 35).
    * The enqueue is best-effort: the ledger append has already committed, so a
@@ -176,6 +178,11 @@ export async function dispatchWebhookJob(
   deps: WebhookProcessingDeps,
 ): Promise<void> {
   switch (job.topic) {
+    case DRAFT_ORDERS_DELETE: {
+      const customerId = await deps.cancelManualReward?.(job);
+      if (customerId) await enqueueCacheRefresh(deps, customerId);
+      return;
+    }
     case CUSTOMERS_CREATE_TOPIC: {
       // Routed through the SHARED enrollment service (task: enrollment repair).
       // Previously this called `handleCustomersCreateJob` directly, which left

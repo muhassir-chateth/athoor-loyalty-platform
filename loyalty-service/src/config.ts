@@ -101,6 +101,8 @@ const EnvSchema = z.object({
   // cohort.
   ENROLLMENT_LAZY_FALLBACK_ENABLED: boolish.default(false),
 
+  REWARD_DRAFT_CANCELLATION_ENABLED: boolish.default(false),
+
   // Database
   DATABASE_URL: z.string().min(1).optional(),
   PGHOST: z.string().optional(),
@@ -114,6 +116,7 @@ const EnvSchema = z.object({
 export type Env = z.infer<typeof EnvSchema>;
 
 export interface AppConfig {
+  rewardDraftCancellationEnabled?: boolean;
   env: Env["NODE_ENV"];
   port: number;
   logLevel: Env["LOG_LEVEL"];
@@ -183,6 +186,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return {
     env: env.NODE_ENV,
+    rewardDraftCancellationEnabled: env.REWARD_DRAFT_CANCELLATION_ENABLED,
     port: env.PORT,
     logLevel: env.LOG_LEVEL,
     requireHttps: env.REQUIRE_HTTPS,

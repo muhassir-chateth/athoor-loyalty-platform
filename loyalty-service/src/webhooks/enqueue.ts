@@ -64,7 +64,11 @@ export class PgBossWebhookEnqueuer implements WebhookEnqueuer {
     await this.boss.send(
       WEBHOOK_PROCESS_QUEUE,
       { ...job },
-      { singletonKey: job.webhookId },
+      {
+        singletonKey: job.webhookId,
+        // Wait for Shopify's order search to catch up when a draft was completed and then deleted.
+        ...(job.topic === "draft_orders/delete" && { startAfter: 120 }),
+      },
     );
   }
 }
