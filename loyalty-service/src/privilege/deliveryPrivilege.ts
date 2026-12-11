@@ -20,7 +20,9 @@
  *     second privilege.
  *   - Cancelling, or fully refunding, the order that unlocked it revokes an
  *     unredeemed privilege (code deactivated). Each refund id counts once.
- *   - Redemption is recorded from the paid order that used the code.
+ *   - Redemption is recorded from the paid order that used the code. If that
+ *     order shipped free anyway (every pre-discount shipping line £0, e.g. at
+ *     £60+), the use is handed back (usage limit raised) and it stays active.
  *
  * Disabled unless DELIVERY_PRIVILEGE_ENABLED=true.
  */
@@ -49,11 +51,21 @@ export interface DeliveryPrivilegeState {
   refund_ids: string[];
   redeemed_order_id: string | null;
   revoked_reason: "cancelled" | "refunded" | null;
+  /** Orders that carried the code but shipped free anyway; each restored one use. */
+  waived_order_ids?: string[];
 }
 
 export type PrivilegeEvent =
   | { type: "first_purchase"; shopifyCustomerId: string; orderId: string; eligibleGbp: number; at: Date }
-  | { type: "order_paid"; shopifyCustomerId: string; orderId: string; codes: string[] }
+  | {
+      type: "order_paid"; shopifyCustomerId: string; orderId: string; codes: string[];
+      /**
+       * False when every shipping line was already £0 BEFORE discounts (e.g. the
+       * £60+ complimentary rate), so the privilege saved nothing. Absent on jobs
+       * queued before this field existed; treated as true.
+       */
+      shippingCharged?: boolean;
+    }
   | { type: "refund"; shopifyCustomerId: string; orderId: string; refundId: string; refundedEligibleGbp: number }
   | { type: "cancelled"; shopifyCustomerId: string; orderId: string };
 
@@ -68,7 +80,9 @@ export function privilegeCodeFor(shopifyCustomerId: string): string {
 
 export type PrivilegeCommand =
   | { kind: "create_code"; state: DeliveryPrivilegeState }
-  | { kind: "deactivate_code"; discountId: string | null; code: string };
+  | { kind: "deactivate_code"; discountId: string | null; code: string }
+  /** Give back the use Shopify counted: usage limit = waived orders + 1. */
+  | { kind: "restore_use"; discountId: string | null; code: string; usageLimit: number };
 
 export interface Decision {
   /** New metafield state, or null when nothing changes. */
@@ -110,6 +124,13 @@ export function decide(current: DeliveryPrivilegeState | null, ev: PrivilegeEven
       if (ev.orderId === current.source_order_id) return NOTHING;
       const used = ev.codes.some((c) => c.trim().toUpperCase() === current.code);
       if (!used) return NOTHING;
+      const waived = current.waived_order_ids ?? [];
+      if (waived.includes(ev.orderId)) return NOTHING; // replay of a waived order
+      if (ev.shippingCharged === false) {
+        // Delivery was complimentary anyway (£60+): keep the privilege for a later order.
+        const next = { ...current, waived_order_ids: [...waived, ev.orderId] };
+        return { next, commands: [{ kind: "restore_use", discountId: current.discount_id, code: current.code, usageLimit: next.waived_order_ids.length + 1 }] };
+      }
       return { next: { ...current, status: "redeemed", redeemed_order_id: ev.orderId }, commands: [] };
     }
     case "refund": {
@@ -156,6 +177,7 @@ const READ_STATE = `query($id: ID!) { customer(id: $id) { metafield(namespace: "
 const WRITE_STATE = `mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { field message } } }`;
 const FIND_CODE = `query($q: String!) { codeDiscountNodes(first: 5, query: $q) { nodes { id codeDiscount { __typename ... on DiscountCodeFreeShipping { codes(first: 1) { nodes { code } } } } } } }`;
 const CREATE_CODE = `mutation($d: DiscountCodeFreeShippingInput!) { discountCodeFreeShippingCreate(freeShippingCodeDiscount: $d) { codeDiscountNode { id } userErrors { field message code } } }`;
+const RESTORE_USE = `mutation($id: ID!, $d: DiscountCodeFreeShippingInput!) { discountCodeFreeShippingUpdate(id: $id, freeShippingCodeDiscount: $d) { userErrors { field message } } }`;
 const DEACTIVATE_CODE = `mutation($id: ID!) { discountCodeDeactivate(id: $id) { userErrors { field message } } }`;
 
 const gid = (shopifyCustomerId: string) => `gid://shopify/Customer/${shopifyCustomerId}`;
@@ -194,8 +216,10 @@ export function freeShippingInput(state: DeliveryPrivilegeState, shopifyCustomer
     customerSelection: { customers: { add: [gid(shopifyCustomerId)] } },
     destination: { all: true },
     minimumRequirement: { subtotal: { greaterThanOrEqualToSubtotal: state.min_subtotal_gbp.toFixed(2) } },
+    // Customer-locked, so the usage limit alone makes it single-use; "once per
+    // customer" is off so a waived £60+ order can hand its use back.
     usageLimit: 1,
-    appliesOncePerCustomer: true,
+    appliesOncePerCustomer: false,
     // Lets a points reward (order discount) be used on the same repeat order.
     combinesWith: { orderDiscounts: true, productDiscounts: true, shippingDiscounts: false },
   };
@@ -255,6 +279,14 @@ export async function processDeliveryPrivilegeJob(input: DeliveryPrivilegeJob, d
     if (cmd.kind === "create_code") {
       await writePrivilege(deps.api, job.shopifyCustomerId, next); // record intent first (idempotent)
       next = { ...next, discount_id: await ensureCode(deps.api, next, job.shopifyCustomerId) };
+    } else if (cmd.kind === "restore_use") {
+      const id = cmd.discountId ?? (await findCodeId(deps.api, cmd.code));
+      if (!id) throw new Error(`restore_use: code ${cmd.code} not found`);
+      const r = await deps.api.request<{ discountCodeFreeShippingUpdate: { userErrors: Array<{ message: string }> } }>(RESTORE_USE, {
+        id,
+        d: { usageLimit: cmd.usageLimit, appliesOncePerCustomer: false },
+      });
+      if (r.discountCodeFreeShippingUpdate.userErrors.length) throw new Error(`discountCodeFreeShippingUpdate: ${r.discountCodeFreeShippingUpdate.userErrors.map((e) => e.message).join("; ")}`);
     } else if (cmd.kind === "deactivate_code") {
       const id = cmd.discountId ?? (await findCodeId(deps.api, cmd.code));
       if (id) {
@@ -274,13 +306,17 @@ export async function processDeliveryPrivilegeJob(input: DeliveryPrivilegeJob, d
 type Obj = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "number" || typeof v === "string") && String(v).trim() !== "" ? String(v) : null;
 
-export function orderPaidEvent(payload: unknown): { shopifyCustomerId: string; orderId: string; codes: string[] } | null {
+export function orderPaidEvent(payload: unknown): { shopifyCustomerId: string; orderId: string; codes: string[]; shippingCharged: boolean } | null {
   const p = (payload ?? {}) as Obj;
   const customer = (p.customer ?? {}) as Obj;
   const shopifyCustomerId = str(customer.id), orderId = str(p.id);
   if (!shopifyCustomerId || !orderId) return null;
   const codes = Array.isArray(p.discount_codes) ? (p.discount_codes as Obj[]).map((d) => String(d?.code ?? "")).filter(Boolean) : [];
-  return { shopifyCustomerId, orderId, codes };
+  // `shipping_lines[].price` is the rate price BEFORE discounts (the privilege
+  // shows up in `discounted_price`). All zero (or none) => nothing was saved.
+  const lines = Array.isArray(p.shipping_lines) ? (p.shipping_lines as Obj[]) : [];
+  const shippingCharged = lines.some((l) => Number(l?.price ?? 0) > 0);
+  return { shopifyCustomerId, orderId, codes, shippingCharged };
 }
 
 export function cancelledEvent(payload: unknown): { shopifyCustomerId: string; orderId: string } | null {

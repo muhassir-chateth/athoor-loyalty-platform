@@ -65,15 +65,33 @@ describe("delivery privilege rules", () => {
       code: privilegeCodeFor("9001"),
       endsAt: "2027-01-10T10:00:00.000Z",
       usageLimit: 1,
-      appliesOncePerCustomer: true,
+      appliesOncePerCustomer: false,
       customerSelection: { customers: { add: ["gid://shopify/Customer/9001"] } },
       minimumRequirement: { subtotal: { greaterThanOrEqualToSubtotal: "35.00" } },
       combinesWith: { orderDiscounts: true, productDiscounts: true, shippingDiscounts: false },
     });
   });
   it("extracts paid-order events", () => {
-    expect(orderPaidEvent({ id: 5002, customer: { id: 9001 }, discount_codes: [{ code: "X" }] })).toEqual({ shopifyCustomerId: "9001", orderId: "5002", codes: ["X"] });
+    expect(orderPaidEvent({ id: 5002, customer: { id: 9001 }, discount_codes: [{ code: "X" }] })).toEqual({ shopifyCustomerId: "9001", orderId: "5002", codes: ["X"], shippingCharged: false });
+    // privilege applied to a £2.99 rate: price is pre-discount, so delivery WAS charged
+    expect(orderPaidEvent({ id: 5003, customer: { id: 9001 }, shipping_lines: [{ price: "2.99", discounted_price: "0.00" }] })?.shippingCharged).toBe(true);
+    // £60+ complimentary rate
+    expect(orderPaidEvent({ id: 5004, customer: { id: 9001 }, shipping_lines: [{ price: "0.00", discounted_price: "0.00" }] })?.shippingCharged).toBe(false);
     expect(orderPaidEvent({ id: 5002 })).toBeNull(); // guest checkout
+  });
+  it("an order that shipped free anyway (£60+) does not consume the privilege", () => {
+    const s = issued();
+    const paid = (orderId: string, shippingCharged?: boolean) => ({ type: "order_paid" as const, shopifyCustomerId: "9001", orderId, codes: [s.code], shippingCharged });
+    const w1 = decide(s, paid("6001", false), T0);
+    expect(w1.next).toMatchObject({ status: "active", waived_order_ids: ["6001"] });
+    expect(w1.commands).toEqual([{ kind: "restore_use", discountId: null, code: s.code, usageLimit: 2 }]);
+    expect(decide(w1.next, paid("6001", false), T0)).toEqual({ next: null, commands: [] }); // replay
+    const w2 = decide(w1.next, paid("6002", false), T0);
+    expect(w2.commands[0]).toMatchObject({ kind: "restore_use", usageLimit: 3 });
+    // a later order where delivery was charged redeems it
+    expect(decide(w2.next, paid("6003", true), T0).next).toMatchObject({ status: "redeemed", redeemed_order_id: "6003" });
+    // jobs queued before the field existed keep the old behaviour
+    expect(decide(s, paid("6004"), T0).next).toMatchObject({ status: "redeemed" });
   });
 });
 
@@ -84,11 +102,12 @@ function fakeShopify(opts: { createFails?: boolean } = {}) {
   const calls: string[] = [];
   const api: GraphqlRequester = {
     async request<T>(q: string, v: Record<string, unknown>): Promise<T> {
-      const op = /metafieldsSet/.test(q) ? "write" : /discountCodeFreeShippingCreate/.test(q) ? "create" : /discountCodeDeactivate/.test(q) ? "deactivate" : /codeDiscountNodes/.test(q) ? "find" : "read";
+      const op = /metafieldsSet/.test(q) ? "write" : /discountCodeFreeShippingCreate/.test(q) ? "create" : /discountCodeFreeShippingUpdate/.test(q) ? "restore" : /discountCodeDeactivate/.test(q) ? "deactivate" : /codeDiscountNodes/.test(q) ? "find" : "read";
       calls.push(op);
       if (op === "read") { const raw = meta.get(String(v.id)); return { customer: { metafield: raw ? { value: raw } : null } } as T; }
       if (op === "write") { const m = (v.m as Array<{ ownerId: string; value: string }>)[0]!; meta.set(m.ownerId, m.value); return { metafieldsSet: { userErrors: [] } } as T; }
       if (op === "find") { const code = String(v.q).replace("code:", ""); const c = codes.get(code); return { codeDiscountNodes: { nodes: c ? [{ id: c.id, codeDiscount: { codes: { nodes: [{ code }] } } }] : [] } } as T; }
+      if (op === "restore") { for (const c of codes.values()) if (c.id === v.id) (c as { limit?: number }).limit = (v.d as { usageLimit: number }).usageLimit; return { discountCodeFreeShippingUpdate: { userErrors: [] } } as T; }
       if (op === "create") {
         if (opts.createFails) throw new Error("network");
         const d = v.d as { code: string }; const id = `gid://shopify/DiscountCodeNode/${codes.size + 1}`; codes.set(d.code, { id, active: true });
@@ -128,6 +147,17 @@ describe("processing (idempotent Shopify side effects)", () => {
     await processDeliveryPrivilegeJob(job as never, { api: f.api, now: () => T0 });
     expect(f.codes.size).toBe(1);
     expect(f.state()?.discount_id).toBe("gid://shopify/DiscountCodeNode/77");
+  });
+  it("a waived £60+ order raises the Shopify usage limit and keeps the privilege active", async () => {
+    const f = fakeShopify();
+    await processDeliveryPrivilegeJob(job as never, { api: f.api, now: () => T0 });
+    const code = privilegeCodeFor("9001");
+    const paid = { type: "order_paid" as const, shopifyCustomerId: "9001", orderId: "6001", codes: [code], shippingCharged: false };
+    await processDeliveryPrivilegeJob(paid, { api: f.api, now: () => T0 });
+    await processDeliveryPrivilegeJob(paid, { api: f.api, now: () => T0 }); // replay
+    expect((f.codes.get(code) as { limit?: number }).limit).toBe(2);
+    expect(f.calls.filter((c) => c === "restore")).toHaveLength(1);
+    expect(f.state()).toMatchObject({ status: "active", waived_order_ids: ["6001"] });
   });
   it("cancellation deactivates the Shopify code", async () => {
     const f = fakeShopify();
