@@ -93,6 +93,9 @@ function buildDiscountInput(input: DiscountInput): Record<string, unknown> {
     customerSelection: {
       customers: { add: [input.customerGid] },
     },
+    // Rewards never stack with other ORDER/PRODUCT discounts (e.g. ATHOOR15), but
+    // may be used alongside a shipping discount such as the delivery privilege.
+    combinesWith: { orderDiscounts: false, productDiscounts: false, shippingDiscounts: true },
     customerGets: {
       value: {
         discountAmount: {

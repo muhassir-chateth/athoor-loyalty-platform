@@ -56,6 +56,14 @@ import {
   ORDERS_CANCELLED_TOPIC,
 } from "./earning/clawback.js";
 import type { MetafieldCacheEnqueuer } from "./shopify/metafieldCache.js";
+import { deriveEligibleTotal } from "./earning/order.js";
+import { deriveRefundedEligibleAmount } from "./earning/clawback.js";
+import {
+  DELIVERY_PRIVILEGE_CODE_PREFIX,
+  cancelledEvent,
+  orderPaidEvent,
+  type DeliveryPrivilegeEnqueuer,
+} from "./privilege/deliveryPrivilege.js";
 import type { WebhookEventOutcomeRecorder } from "./webhooks/eventStore.js";
 import { handleComplianceJob, isComplianceTopic, type ComplianceDeps } from "./privacy/complianceWebhooks.js";
 
@@ -98,6 +106,14 @@ export interface WebhookProcessingDeps {
    * for a change that actually happened.
    */
   metafieldEnqueuer?: MetafieldCacheEnqueuer;
+  /**
+   * OPTIONAL delivery-privilege enqueuer (THE ATHOOR PRIVILEGE). Present only
+   * when DELIVERY_PRIVILEGE_ENABLED=true. Enqueued AFTER the ledger
+   * transaction commits, onto its own retried queue, so a Shopify failure can
+   * never roll back or block an earning, and a webhook retry (which returns
+   * `already_earned`) cannot lose the first-purchase signal.
+   */
+  deliveryPrivilege?: DeliveryPrivilegeEnqueuer;
   /**
    * OPTIONAL outcome recorder (task 23, Req 12.1/12.3/13.8). Advances
    * `webhook_events.status` to `processed` (stamping `processed_at`) after a
@@ -228,6 +244,18 @@ export async function dispatchWebhookJob(
           await enqueueCacheRefresh(deps, outcome.referralAward.referrerId);
         }
       }
+      if (deps.deliveryPrivilege) {
+        const ev = orderPaidEvent(job.payload);
+        if (ev && outcome && outcome.status === "earned" && outcome.firstPurchase) {
+          await deps.deliveryPrivilege.enqueue(
+            { type: "first_purchase", shopifyCustomerId: ev.shopifyCustomerId, orderId: ev.orderId, eligibleGbp: deriveEligibleTotal(job.payload), at: new Date().toISOString() } as never,
+            `dp:first:${ev.shopifyCustomerId}`,
+          );
+        }
+        if (ev && ev.codes.some((c) => c.toUpperCase().startsWith(DELIVERY_PRIVILEGE_CODE_PREFIX))) {
+          await deps.deliveryPrivilege.enqueue({ type: "order_paid", ...ev }, `dp:paid:${ev.orderId}`);
+        }
+      }
       return;
     }
     case REFUNDS_CREATE_TOPIC: {
@@ -235,12 +263,27 @@ export async function dispatchWebhookJob(
       if (outcome && outcome.status === "clawed_back") {
         await enqueueCacheRefresh(deps, outcome.customerId);
       }
+      if (deps.deliveryPrivilege) {
+        const p = (job.payload ?? {}) as { id?: unknown; order_id?: unknown };
+        if (p.order_id != null) {
+          const refundId = String(p.id ?? job.webhookId);
+          // The worker resolves the Shopify customer from the order's earning.
+          await deps.deliveryPrivilege.enqueue(
+            { type: "refund", shopifyCustomerId: "", orderId: String(p.order_id), refundId, refundedEligibleGbp: deriveRefundedEligibleAmount(job.payload) },
+            `dp:refund:${refundId}`,
+          );
+        }
+      }
       return;
     }
     case ORDERS_CANCELLED_TOPIC: {
       const outcome = await handleOrderCancelledJob(job, deps);
       if (outcome && outcome.status === "clawed_back") {
         await enqueueCacheRefresh(deps, outcome.customerId);
+      }
+      if (deps.deliveryPrivilege) {
+        const ev = cancelledEvent(job.payload);
+        if (ev) await deps.deliveryPrivilege.enqueue({ type: "cancelled", ...ev }, `dp:cancel:${ev.orderId}`);
       }
       return;
     }

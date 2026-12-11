@@ -12,6 +12,11 @@ import { stagingAuditPool } from "./privacy/stagingAccessAudit.js";
 import { createPool } from "./db.js";
 import { createQueue } from "./queue.js";
 import { CountingMetafieldFailureRecorder } from "./shopify/metafieldFailureMonitor.js";
+import {
+  DELIVERY_PRIVILEGE_JOB,
+  PgBossDeliveryPrivilegeEnqueuer,
+  registerDeliveryPrivilegeWorker,
+} from "./privilege/deliveryPrivilege.js";
 import { PgWebhookEventStore } from "./webhooks/eventStore.js";
 import { PgBossWebhookEnqueuer, WEBHOOK_PROCESS_QUEUE } from "./webhooks/enqueue.js";
 import { LedgerRepository } from "./ledger/repository.js";
@@ -773,7 +778,19 @@ async function main(): Promise<void> {
   const verifyManualCancellation = liveDraftCancellation && adminApiToken
     ? shopifyManualCancellationVerifier(await adminApiToken(), shopDomain)
     : undefined;
+  // THE ATHOOR PRIVILEGE — delivery privilege (default OFF). Needs Admin access
+  // (free-shipping codes + customer metafield); its own retried queue.
+  let deliveryPrivilegeEnqueuer: PgBossDeliveryPrivilegeEnqueuer | undefined;
+  if (config.deliveryPrivilegeEnabled && adminApiToken) {
+    await boss.createQueue(DELIVERY_PRIVILEGE_JOB);
+    await registerDeliveryPrivilegeWorker(boss, {
+      api: new ShopifyGraphqlTransport(shopDomain, adminApiToken),
+      db: pool,
+    });
+    deliveryPrivilegeEnqueuer = new PgBossDeliveryPrivilegeEnqueuer(boss);
+  }
   await registerWebhookProcessingWorker(boss, {
+    deliveryPrivilege: deliveryPrivilegeEnqueuer,
     cancelManualReward: verifyManualCancellation
       ? job => handleManualDraftDeleted(job, { repo: ledgerRepo, transactor, query: pool, verifyCancellation: verifyManualCancellation, shopDomain })
       : undefined,
