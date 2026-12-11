@@ -175,7 +175,8 @@ export interface GraphqlRequester {
 
 const READ_STATE = `query($id: ID!) { customer(id: $id) { metafield(namespace: "${DELIVERY_PRIVILEGE_NAMESPACE}", key: "${DELIVERY_PRIVILEGE_KEY}") { value } } }`;
 const WRITE_STATE = `mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { field message } } }`;
-const FIND_CODE = `query($q: String!) { codeDiscountNodes(first: 5, query: $q) { nodes { id codeDiscount { __typename ... on DiscountCodeFreeShipping { codes(first: 1) { nodes { code } } } } } } }`;
+// Exact lookup. (`codeDiscountNodes(query: "code:…")` is not a reliable filter: staging returned unrelated discounts.)
+const FIND_CODE = `query($c: String!) { codeDiscountNodeByCode(code: $c) { id } }`;
 const CREATE_CODE = `mutation($d: DiscountCodeFreeShippingInput!) { discountCodeFreeShippingCreate(freeShippingCodeDiscount: $d) { codeDiscountNode { id } userErrors { field message code } } }`;
 const RESTORE_USE = `mutation($id: ID!, $d: DiscountCodeFreeShippingInput!) { discountCodeFreeShippingUpdate(id: $id, freeShippingCodeDiscount: $d) { userErrors { field message } } }`;
 const DEACTIVATE_CODE = `mutation($id: ID!) { discountCodeDeactivate(id: $id) { userErrors { field message } } }`;
@@ -202,9 +203,8 @@ async function writePrivilege(api: GraphqlRequester, shopifyCustomerId: string, 
 }
 
 async function findCodeId(api: GraphqlRequester, code: string): Promise<string | null> {
-  const r = await api.request<{ codeDiscountNodes: { nodes: Array<{ id: string; codeDiscount: { codes?: { nodes: Array<{ code: string }> } } }> } }>(FIND_CODE, { q: `code:${code}` });
-  const hit = r.codeDiscountNodes.nodes.find((n) => n.codeDiscount?.codes?.nodes?.[0]?.code === code);
-  return hit ? hit.id : null;
+  const r = await api.request<{ codeDiscountNodeByCode: { id: string } | null }>(FIND_CODE, { c: code });
+  return r.codeDiscountNodeByCode?.id ?? null;
 }
 
 export function freeShippingInput(state: DeliveryPrivilegeState, shopifyCustomerId: string): Record<string, unknown> {

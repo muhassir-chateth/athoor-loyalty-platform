@@ -102,11 +102,11 @@ function fakeShopify(opts: { createFails?: boolean } = {}) {
   const calls: string[] = [];
   const api: GraphqlRequester = {
     async request<T>(q: string, v: Record<string, unknown>): Promise<T> {
-      const op = /metafieldsSet/.test(q) ? "write" : /discountCodeFreeShippingCreate/.test(q) ? "create" : /discountCodeFreeShippingUpdate/.test(q) ? "restore" : /discountCodeDeactivate/.test(q) ? "deactivate" : /codeDiscountNodes/.test(q) ? "find" : "read";
+      const op = /metafieldsSet/.test(q) ? "write" : /discountCodeFreeShippingCreate/.test(q) ? "create" : /discountCodeFreeShippingUpdate/.test(q) ? "restore" : /discountCodeDeactivate/.test(q) ? "deactivate" : /codeDiscountNodeByCode/.test(q) ? "find" : "read";
       calls.push(op);
       if (op === "read") { const raw = meta.get(String(v.id)); return { customer: { metafield: raw ? { value: raw } : null } } as T; }
       if (op === "write") { const m = (v.m as Array<{ ownerId: string; value: string }>)[0]!; meta.set(m.ownerId, m.value); return { metafieldsSet: { userErrors: [] } } as T; }
-      if (op === "find") { const code = String(v.q).replace("code:", ""); const c = codes.get(code); return { codeDiscountNodes: { nodes: c ? [{ id: c.id, codeDiscount: { codes: { nodes: [{ code }] } } }] : [] } } as T; }
+      if (op === "find") { const c = codes.get(String(v.c)); return { codeDiscountNodeByCode: c ? { id: c.id } : null } as T; }
       if (op === "restore") { for (const c of codes.values()) if (c.id === v.id) (c as { limit?: number }).limit = (v.d as { usageLimit: number }).usageLimit; return { discountCodeFreeShippingUpdate: { userErrors: [] } } as T; }
       if (op === "create") {
         if (opts.createFails) throw new Error("network");
