@@ -574,6 +574,20 @@ function allMigrationFilenames(): string[] {
 const CONSTRAINT_WIDENING_MIGRATIONS: readonly string[] = [
   "1786600000000_extend-audit-for-redaction.ts",
 ];
+/**
+ * LEDGER-RESERVATION CLASS (rewards checkout, task 2026-12). These migrations
+ * create tables that HOLD points against existing lots, so — unlike the portal
+ * family — they must reference `point_lots(id)` and lock their tables down with
+ * RLS + REVOKE. Declared by filename (never inferred from content) and kept OUT
+ * of the portal family so none of its rules are relaxed; they carry their own,
+ * narrower assertions below: only their own tables are created/altered, the
+ * only foreign references are customers(id) and point_lots(id) as FK targets,
+ * no statement writes data or grants access, and `down` refuses while any
+ * reservation exists before dropping exactly what `up` created.
+ */
+const LEDGER_RESERVATION_MIGRATIONS: readonly string[] = [
+  "1786800000000_create_manual_reward_reservations.ts",
+];
 
 let portalFilenames: string[];
 /** The table-creating family — every portal migration except the widening class. */
@@ -582,6 +596,8 @@ let preExistingTables: Set<string>;
 let loaded: LoadedMigration[];
 /** The widening class, loaded the same way for its own assertions. */
 let widening: LoadedMigration[];
+/** The ledger-reservation class, loaded the same way for its own assertions. */
+let reservation: LoadedMigration[];
 
 /** Every statement from every portal `up`, across the family. */
 let familyUp: string[];
@@ -597,7 +613,7 @@ beforeAll(async () => {
   // constraint-widening ones. Filtering here rather than inside each assertion
   // means a new widening migration is excluded once, by name, in one place.
   tableFamilyFilenames = portalFilenames.filter(
-    (f) => !CONSTRAINT_WIDENING_MIGRATIONS.includes(f),
+    (f) => !CONSTRAINT_WIDENING_MIGRATIONS.includes(f) && !LEDGER_RESERVATION_MIGRATIONS.includes(f),
   );
 
   // The universe of table names that existed before the portal series. Read as
@@ -670,6 +686,29 @@ beforeAll(async () => {
       hasShorthands: "shorthands" in mod,
     });
   }
+  reservation = [];
+  for (const filename of portalFilenames.filter((f) => LEDGER_RESERVATION_MIGRATIONS.includes(f))) {
+    const url = pathToFileURL(join(migrationsDir, filename)).href;
+    const mod = (await import(/* @vite-ignore */ url)) as {
+      up: (pgm: unknown) => Promise<void>;
+      down: (pgm: unknown) => Promise<void>;
+      shorthands?: unknown;
+    };
+    const upRec = makeRecordingBuilder();
+    await mod.up(upRec.builder);
+    const downRec = makeRecordingBuilder();
+    await mod.down(downRec.builder);
+    reservation.push({
+      filename,
+      version: String(versionOf(filename)),
+      upCalls: upRec.calls,
+      downCalls: downRec.calls,
+      up: executableStatements(upRec.calls),
+      down: executableStatements(downRec.calls),
+      otherMembersUsed: [...upRec.otherMembersUsed, ...downRec.otherMembersUsed],
+      hasShorthands: "shorthands" in mod,
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -697,8 +736,8 @@ describe("discovery — the portal migration surface, found rather than assumed"
     // what stops a migration being excluded from the table family and then never
     // asserted by anything — the failure mode a per-assertion filter would have
     // allowed.
-    expect(loaded.length + widening.length).toBe(portalFilenames.length);
-    for (const migration of [...loaded, ...widening]) {
+    expect(loaded.length + widening.length + reservation.length).toBe(portalFilenames.length);
+    for (const migration of [...loaded, ...widening, ...reservation]) {
       expect(migration.hasShorthands, `${migration.filename} should export shorthands`).toBe(true);
     }
   });
@@ -706,13 +745,14 @@ describe("discovery — the portal migration surface, found rather than assumed"
   it("assigns every portal-era migration to exactly ONE class", () => {
     const inFamily = new Set(tableFamilyFilenames);
     const inWidening = new Set(CONSTRAINT_WIDENING_MIGRATIONS);
+    const inReservation = new Set(LEDGER_RESERVATION_MIGRATIONS);
     for (const filename of portalFilenames) {
-      const memberships = [inFamily.has(filename), inWidening.has(filename)].filter(Boolean).length;
+      const memberships = [inFamily.has(filename), inWidening.has(filename), inReservation.has(filename)].filter(Boolean).length;
       expect(memberships, `${filename} belongs to ${memberships} classes, expected exactly 1`).toBe(1);
     }
     // And no declared widening migration is absent from disk — a stale name here
     // would silently shrink the table family's coverage.
-    for (const declared of CONSTRAINT_WIDENING_MIGRATIONS) {
+    for (const declared of [...CONSTRAINT_WIDENING_MIGRATIONS, ...LEDGER_RESERVATION_MIGRATIONS]) {
       expect(portalFilenames, `${declared} is declared but not on disk`).toContain(declared);
     }
   });
@@ -1309,5 +1349,62 @@ describe("constraint-widening migrations widen, and only widen", () => {
     const declared = [...source.matchAll(/^\s*"([a-z_]+)",$/gm)].map((m) => m[1] as string);
     expect(declared.length).toBeGreaterThan(0);
     expect([...declared].sort()).toEqual([...AUDIT_OPERATION_TYPES].sort());
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ledger-reservation class — its own, narrower rules
+// ---------------------------------------------------------------------------
+describe("ledger-reservation migrations — hold points, never move them", () => {
+  const EXPECTED_TABLES = ["manual_reward_reservations", "manual_reward_reservation_lots"];
+  it("loads every declared reservation migration (non-vacuity)", () => {
+    expect(reservation.map((m) => m.filename)).toEqual([...LEDGER_RESERVATION_MIGRATIONS]);
+    for (const m of reservation) expect(m.up.length, m.filename).toBeGreaterThan(3);
+  });
+  it("creates exactly its two tables, and nothing pre-existing", () => {
+    for (const m of reservation) {
+      expect(tablesCreated(m.up)).toEqual(EXPECTED_TABLES);
+      for (const t of EXPECTED_TABLES) expect(preExistingTables.has(t), t).toBe(false);
+    }
+  });
+  it("references pre-existing tables ONLY as FK targets: customers(id) and point_lots(id)", () => {
+    for (const m of reservation) {
+      const own = new Set(tablesCreated(m.up));
+      const foreign = findTableRefs(m.up).filter(
+        (r) => !own.has(r.table) && preExistingTables.has(r.table),
+      );
+      expect(foreign.every((r) => r.role === "fk_target"), JSON.stringify(foreign)).toBe(true);
+      expect([...new Set(foreign.map((r) => r.table))].sort()).toEqual(["customers", "point_lots"]);
+      expect(m.up.some((s) => /REFERENCES\s+point_lots\s*\(\s*id\s*\)/i.test(s))).toBe(true);
+      expect(m.up.some((s) => /REFERENCES\s+customers\s*\(\s*id\s*\)/i.test(s))).toBe(true);
+    }
+  });
+  it("never writes data, never grants, and alters only its own tables to enable RLS", () => {
+    for (const m of reservation) {
+      for (const s of m.up) {
+        expect(s, "no data writes").not.toMatch(/^\s*(INSERT|UPDATE|DELETE|TRUNCATE|COPY)\b/i);
+        expect(s, "no GRANT").not.toMatch(/\bGRANT\b/i);
+        expect(s, "no DROP in up").not.toMatch(/^\s*DROP\b/i);
+        if (/^\s*ALTER\s+TABLE/i.test(s)) {
+          expect(s).toMatch(/^ALTER\s+TABLE\s+(manual_reward_reservations|manual_reward_reservation_lots)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY$/i);
+        }
+      }
+      for (const t of EXPECTED_TABLES) {
+        expect(m.up.some((s) => new RegExp(`^ALTER\\s+TABLE\\s+${t}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY$`, "i").test(s)), `${t} has RLS`).toBe(true);
+      }
+      expect(m.up.some((s) => /^REVOKE\s+ALL\s+ON\s+manual_reward_reservations,\s*manual_reward_reservation_lots\s+FROM\s+PUBLIC$/i.test(s))).toBe(true);
+      // No ledger table is created, altered or written — only referenced as an FK target.
+      const ledgerRefs = findTableRefs(m.up).filter((r) => (LEDGER_TABLES as readonly string[]).includes(r.table));
+      expect(ledgerRefs.map((r) => `${r.table}:${r.role}`)).toEqual(["point_lots:fk_target"]);
+    }
+  });
+  it("down refuses while any reservation exists, then drops exactly what up created", () => {
+    for (const m of reservation) {
+      expect(m.down[0], "first down statement is the refusal guard").toMatch(
+        /^DO \$\$ BEGIN IF EXISTS \(SELECT 1 FROM manual_reward_reservations\) THEN RAISE EXCEPTION/i,
+      );
+      expect(tablesDropped(m.down)).toEqual([...tablesCreated(m.up)].reverse());
+      expect(m.down.filter((s) => /^\s*(INSERT|UPDATE|DELETE|TRUNCATE)\b/i.test(s))).toEqual([]);
+    }
   });
 });

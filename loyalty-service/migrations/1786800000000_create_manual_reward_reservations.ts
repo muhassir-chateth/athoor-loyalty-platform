@@ -1,5 +1,7 @@
 import type { MigrationBuilder } from "node-pg-migrate";
 
+export const shorthands = undefined;
+
 export function up(pgm: MigrationBuilder): void {
   pgm.sql(`
     CREATE TABLE manual_reward_reservations (
