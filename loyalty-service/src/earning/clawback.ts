@@ -94,7 +94,7 @@ import {
   consumeLotsFifo,
 } from "../ledger/balance.js";
 import type { LedgerEntry, LedgerRepository, Queryable } from "../ledger/repository.js";
-import { deriveTier, normalizeTier, type Tier } from "../tier/tier.js";
+import { deriveTier, normalizeTier, tierMultiplier, type Tier } from "../tier/tier.js";
 import { recordTierChange, TIER_CHANGE_REASON_CLAWBACK } from "../tier/tierHistory.js";
 import type { WebhookJob } from "../webhooks/enqueue.js";
 
@@ -517,23 +517,39 @@ async function readTier(executor: Queryable, customerId: string): Promise<string
 const moneyLike = z.union([z.number(), z.string()]).optional().nullable();
 
 /** Minimal `refunds/create` payload shape we read. Unknown fields are ignored. */
+const shopMoney = z
+  .object({ shop_money: z.object({ amount: moneyLike }).partial().optional() })
+  .partial()
+  .optional()
+  .nullable();
 const refundPayloadSchema = z.object({
   order_id: z.union([z.number(), z.string()]).optional().nullable(),
   refund_line_items: z
     .array(
       z.object({
         subtotal: moneyLike,
-        subtotal_set: z
-          .object({ shop_money: z.object({ amount: moneyLike }).partial().optional() })
-          .partial()
-          .optional()
-          .nullable(),
+        subtotal_set: shopMoney,
+        total_tax: moneyLike,
       }),
     )
     .optional()
     .nullable(),
+  /** Money actually returned. Only successful `refund` transactions count. */
+  transactions: z
+    .array(z.object({ kind: z.string().optional().nullable(), status: z.string().optional().nullable(), amount: moneyLike }))
+    .optional()
+    .nullable(),
+  /** `shipping_refund` (older API) and `refund_discrepancy` (amount-only refunds) adjustments. */
+  order_adjustments: z
+    .array(z.object({ kind: z.string().optional().nullable(), amount: moneyLike, tax_amount: moneyLike }))
+    .optional()
+    .nullable(),
+  /** Delivery refunded explicitly (newer API). */
+  refund_shipping_lines: z
+    .array(z.object({ subtotal_amount_set: shopMoney, tax_amount_set: shopMoney }))
+    .optional()
+    .nullable(),
 });
-
 /** Minimal `orders/cancelled` payload shape we read. */
 const cancelledPayloadSchema = z.object({
   id: z.union([z.number(), z.string()]).optional().nullable(),
@@ -552,33 +568,82 @@ function toPositiveInt(value: number | string | null | undefined): number | null
   return n !== null && Number.isInteger(n) && n > 0 ? n : null;
 }
 
+/** Whole pence, so money sums are exact. */
+function toPence(value: number | string | null | undefined): number {
+  const n = toNumber(value);
+  return n === null ? 0 : Math.round(n * 100);
+}
 /**
- * Sums the refunded eligible amount from a `refunds/create` payload — the
- * refund line-item subtotals (post-discount, excluding tax), preferring the
- * explicit `subtotal` and falling back to `subtotal_set.shop_money.amount`.
- * Exported for unit testing.
+ * The refunded ELIGIBLE amount (post-discount, excluding delivery and tax) from a
+ * `refunds/create` payload, in store currency. Exported for unit testing.
+ *
+ *   eligible = refunded line-item subtotals
+ *            + any refunded money NOT explained by those line items, their tax,
+ *              refunded delivery or delivery tax (an "amount-only" refund, which
+ *              Shopify records as a `refund_discrepancy` adjustment)
+ *
+ * So: a line-item refund is unchanged; an amount-only refund of £20 counts £20;
+ * a delivery-only refund counts £0 (no points were earned on delivery); a refund
+ * that returns LESS money than the refunded items still counts the items (the
+ * goods came back). Duplicates are impossible here: each refund is one webhook,
+ * deduplicated by its id, and the clawback is bounded by what the order earned.
  */
 export function deriveRefundedEligibleAmount(payload: unknown): number {
   const parsed = refundPayloadSchema.safeParse(payload);
   if (!parsed.success) {
     return 0;
   }
-  const items = parsed.data.refund_line_items ?? [];
-  let total = 0;
-  for (const item of items) {
+  const d = parsed.data;
+  let lineItems = 0;
+  let lineTax = 0;
+  for (const item of d.refund_line_items ?? []) {
     const direct = toNumber(item.subtotal);
-    if (direct !== null) {
-      total += direct;
-      continue;
-    }
-    const nested = toNumber(item.subtotal_set?.shop_money?.amount);
-    if (nested !== null) {
-      total += nested;
+    lineItems += direct !== null ? Math.round(direct * 100) : toPence(item.subtotal_set?.shop_money?.amount);
+    lineTax += Math.max(0, toPence(item.total_tax));
+  }
+  let shipping = 0;
+  for (const line of d.refund_shipping_lines ?? []) {
+    shipping += Math.abs(toPence(line.subtotal_amount_set?.shop_money?.amount));
+    shipping += Math.abs(toPence(line.tax_amount_set?.shop_money?.amount));
+  }
+  for (const adj of d.order_adjustments ?? []) {
+    if ((adj.kind ?? "").toLowerCase() === "shipping_refund") {
+      shipping += Math.abs(toPence(adj.amount)) + Math.abs(toPence(adj.tax_amount));
     }
   }
-  return total > 0 ? total : 0;
+  let refundedMoney = 0;
+  for (const tx of d.transactions ?? []) {
+    if ((tx.kind ?? "").toLowerCase() === "refund" && (tx.status ?? "success").toLowerCase() === "success") {
+      refundedMoney += Math.max(0, toPence(tx.amount));
+    }
+  }
+  const unallocated = refundedMoney - lineItems - lineTax - shipping;
+  const eligiblePence = Math.max(0, lineItems) + Math.max(0, unallocated);
+  return eligiblePence > 0 ? eligiblePence / 100 : 0;
 }
-
+const ORDER_EARN_ENTRY_SQL = `
+  SELECT customer_id, created_at FROM ledger_entries
+   WHERE order_reference = $1 AND entry_type = 'earn_order'
+   ORDER BY created_at ASC LIMIT 1`;
+const FIRST_TIER_CHANGE_AT_OR_AFTER_SQL = `
+  SELECT from_tier FROM tier_change_history
+   WHERE customer_id = $1 AND created_at >= $2
+   ORDER BY created_at ASC LIMIT 1`;
+const CURRENT_TIER_SQL = "SELECT tier FROM customers WHERE id = $1";
+/**
+ * The tier multiplier the order earned at. Earning uses the tier held BEFORE the
+ * order, which is the `from_tier` of the first tier change at or after the order's
+ * `earn_order` entry, or the customer's current tier when nothing changed since.
+ * Exported for unit testing. Returns 1 when the order earned nothing.
+ */
+export async function resolveOrderEarnRate(executor: Queryable, orderReference: number): Promise<number> {
+  const earn = (await executor.query<{ customer_id: string; created_at: Date }>(ORDER_EARN_ENTRY_SQL, [orderReference])).rows[0];
+  if (!earn) return 1;
+  const change = (await executor.query<{ from_tier: string | null }>(FIRST_TIER_CHANGE_AT_OR_AFTER_SQL, [earn.customer_id, earn.created_at])).rows[0];
+  if (change) return tierMultiplier(change.from_tier);
+  const current = (await executor.query<{ tier: string | null }>(CURRENT_TIER_SQL, [earn.customer_id])).rows[0];
+  return tierMultiplier(current?.tier);
+}
 /** Extracts the order id a `refunds/create` payload refers to. */
 function extractRefundOrderId(payload: unknown): number {
   const parsed = refundPayloadSchema.safeParse(payload);
@@ -634,14 +699,16 @@ export async function handleRefundJob(
   const orderReference = extractRefundOrderId(job.payload);
   const refundedEligibleAmount = deriveRefundedEligibleAmount(job.payload);
 
-  return deps.transactor.transaction((tx) =>
+  return deps.transactor.transaction(async (tx) =>
     clawback(
       deps.repo,
       {
         orderReference,
         mode: "refund",
         refundedEligibleAmount,
-        earnRate: deps.earnRate,
+        // The multiplier THIS order earned at (silver 1.5x, gold 2x, ...), read
+        // in the same transaction. An injected rate is honoured for tests only.
+        earnRate: deps.earnRate ?? (await resolveOrderEarnRate(tx, orderReference)),
         sourceEventId: job.webhookId,
         policy: deps.policy,
       },

@@ -48,6 +48,7 @@ const ANONYMOUS_CUSTOMER_ID = "0" as const;
 
 /** Shopify signs a unix-seconds `timestamp` into every App Proxy request. */
 const TIMESTAMP_PARAM = "timestamp" as const;
+const SHOP_PARAM = "shop" as const;
 
 /**
  * How far a signed request's timestamp may be from server time (NB-13, Req 1.3).
@@ -108,6 +109,14 @@ export interface AuthPluginOptions {
   tokenVerifier?: CustomerAccountTokenVerifier;
   /** App Proxy shared secret. When absent, App Proxy requests cannot be verified and are rejected. */
   appProxySecret?: string;
+  /**
+   * The ONE shop this service serves (its `SHOPIFY_SHOP_DOMAIN`, e.g.
+   * `athoor-loyalty-staging.myshopify.com`). A verified App Proxy request is accepted
+   * only when its signed `shop` parameter equals this value, so a proxy from another
+   * store (for example a staging store pointing at the production service) can never
+   * resolve or enrol a customer here. When absent, App Proxy requests are rejected.
+   */
+  expectedShopDomain?: string;
   /**
    * OPTIONAL lazy-enrollment boundary
    * (`enrollment/ensureCustomerEnrollment.ts` → {@link VerifiedCustomerEnroller}).
@@ -191,6 +200,7 @@ type AuthFailureReason =
   | "app_proxy_signature_invalid"
   | "app_proxy_verification_unavailable"
   | "app_proxy_request_expired"
+  | "app_proxy_shop_mismatch"
   | "identity_resolution_failed";
 
 type AuthResult = { ok: true; ctx: AuthCtx } | { ok: false; reason: AuthFailureReason };
@@ -201,6 +211,7 @@ interface ResolveDeps {
   now: () => number;
   tokenVerifier: CustomerAccountTokenVerifier;
   appProxySecret?: string;
+  expectedShopDomain?: string;
   lazyEnroller?: VerifiedCustomerEnroller;
 }
 
@@ -396,7 +407,7 @@ async function resolveAuthContext(
     if (trace) trace.path = "app_proxy";
     // Without a configured secret we cannot verify authenticity; never trust
     // logged_in_customer_id on an unverifiable request — fail closed (Req 11.4).
-    if (!deps.appProxySecret) {
+    if (!deps.appProxySecret || !deps.expectedShopDomain) {
       return { ok: false, reason: "app_proxy_verification_unavailable" };
     }
     // Verify the signature BEFORE trusting logged_in_customer_id (Req 11.3).
@@ -405,6 +416,14 @@ async function resolveAuthContext(
       return { ok: false, reason: "app_proxy_signature_invalid" };
     }
     if (trace) trace.signatureVerified = true;
+    // ENVIRONMENT ISOLATION. `shop` is one of the signed parameters, so after the
+    // signature verifies it is Shopify's own statement of which store proxied the
+    // request. Only this service's configured shop is accepted; any other store
+    // (e.g. staging proxying to production, or the reverse) is rejected before
+    // identity is read, so no lookup runs and no enrollment can happen.
+    if (!isExpectedShop(query, deps.expectedShopDomain)) {
+      return { ok: false, reason: "app_proxy_shop_mismatch" };
+    }
 
     // FRESHNESS, checked only AFTER the signature verified (NB-13, Req 1.3).
     //
@@ -452,6 +471,12 @@ async function resolveAuthContext(
   return { ok: false, reason: "identity_resolution_failed" };
 }
 
+/** Exact, case-insensitive match of the signed `shop` parameter against the configured shop. */
+export function isExpectedShop(query: QueryParams, expectedShopDomain: string): boolean {
+  const shop = firstQueryValue(query[SHOP_PARAM]);
+  if (!shop) return false;
+  return shop.trim().toLowerCase() === expectedShopDomain.trim().toLowerCase();
+}
 /** Map a failure reason to its HTTP status + client-facing error body. */
 function rejectionFor(reason: AuthFailureReason): { status: number; body: { error: string; message: string } } {
   switch (reason) {
@@ -480,6 +505,14 @@ function rejectionFor(reason: AuthFailureReason): { status: number; body: { erro
             "The signed request is outside the permitted time window and was not accepted.",
         },
       };
+    case "app_proxy_shop_mismatch":
+      return {
+        status: 401,
+        body: {
+          error: "app_proxy_shop_mismatch",
+          message: "The App Proxy request came from a store this service does not serve.",
+        },
+      };
     case "identity_resolution_failed":
       return {
         status: 401,
@@ -501,6 +534,7 @@ export function registerAuth(app: FastifyInstance, opts: AuthPluginOptions): voi
   const resolver = opts.resolver;
   const tokenVerifier = opts.tokenVerifier ?? new UnconfiguredTokenVerifier();
   const appProxySecret = opts.appProxySecret;
+  const expectedShopDomain = opts.expectedShopDomain;
   // Resolved PER REQUEST, never captured here: `index.ts` assigns the enroller
   // after `buildApp` returns, so a value read at registration time would be
   // permanently `undefined`. See LazyEnrollerSource.
@@ -530,7 +564,7 @@ export function registerAuth(app: FastifyInstance, opts: AuthPluginOptions): voi
 
     const result = await resolveAuthContext(
       req,
-      { resolver, tokenVerifier, appProxySecret, lazyEnroller, now },
+      { resolver, tokenVerifier, appProxySecret, expectedShopDomain, lazyEnroller, now },
       trace,
     );
 

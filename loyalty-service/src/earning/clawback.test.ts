@@ -121,6 +121,14 @@ class FakeDb implements Queryable, Transactor {
     if (queryText.includes("SELECT tier, lifetime_spend_gbp") && queryText.includes("FROM customers")) {
       return this.customerTotals<R>(values);
     }
+    // Order earn-rate lookup (resolveOrderEarnRate): no tier change recorded after
+    // the order, and the current tier is read from the same customer row.
+    if (queryText.includes("SELECT from_tier FROM tier_change_history")) {
+      return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] } as unknown as QueryResult<R>;
+    }
+    if (/SELECT tier FROM customers WHERE id = \$1/.test(queryText)) {
+      return this.customerTotals<R>(values);
+    }
     if (queryText.includes("INSERT INTO ledger_entries")) {
       return this.appendLedger<R>(values);
     }

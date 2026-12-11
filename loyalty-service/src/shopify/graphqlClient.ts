@@ -132,18 +132,30 @@ function parseRetryAfter(res: HttpResponse): number | undefined {
  * The shared GraphQL transport. Construct once with a shop domain + access token
  * (+ optional injected `fetch` for tests) and call {@link request} per query.
  * Construction performs no I/O and never logs the token.
+ *
+ * The `accessToken` parameter accepts either a static string (backward
+ * compatible) or a `() => Promise<string>` getter — the getter is called on
+ * every request so an auto-rotating {@link ShopifyTokenManager} is used directly.
  */
+/** A token getter that can also renew after Shopify rejects a token with 401. */
+export type RenewableTokenGetter = (() => Promise<string>) & {
+  refreshAfterRejection?: (rejected: string) => Promise<string>;
+};
 export class ShopifyGraphqlTransport {
   private readonly endpoint: string;
-  private readonly accessToken: string;
+  private readonly tokenSource: string | (() => Promise<string>);
   private readonly fetchImpl: FetchLike;
 
-  constructor(shopDomain: string, accessToken: string, fetchImpl: FetchLike = defaultFetch) {
+  constructor(
+    shopDomain: string,
+    accessToken: string | (() => Promise<string>),
+    fetchImpl: FetchLike = defaultFetch,
+  ) {
     if (!shopDomain) throw new Error("shopDomain is required for the Shopify Admin transport.");
     if (!accessToken) throw new Error("accessToken is required for the Shopify Admin transport.");
     // HTTPS only (Req 11.11). `shopDomain` is the bare host, e.g. `x.myshopify.com`.
     this.endpoint = `https://${shopDomain}/admin/api/${ADMIN_API_VERSION}/graphql.json`;
-    this.accessToken = accessToken;
+    this.tokenSource = accessToken;
     this.fetchImpl = fetchImpl;
   }
 
@@ -158,14 +170,28 @@ export class ShopifyGraphqlTransport {
    * {@link ShopifyAdminRequestError} (hard). Never leaks the access token.
    */
   async request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    return this.requestOnce<T>(query, variables, true);
+  }
+  private async requestOnce<T>(
+    query: string,
+    variables: Record<string, unknown>,
+    mayRenew: boolean,
+  ): Promise<T> {
     let res: HttpResponse;
+    let accessToken = "";
     try {
+      // Resolve the token on every request so a rotating token source (e.g.
+      // ShopifyTokenManager) always supplies a current, unexpired token.
+      accessToken =
+        typeof this.tokenSource === "function"
+          ? await this.tokenSource()
+          : this.tokenSource;
       res = await this.fetchImpl(this.endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          [ACCESS_TOKEN_HEADER]: this.accessToken,
+          [ACCESS_TOKEN_HEADER]: accessToken,
         },
         body: JSON.stringify({ query, variables }),
       });
@@ -182,6 +208,22 @@ export class ShopifyGraphqlTransport {
       );
     }
 
+    // HTTP 401 with a renewable token source: renew once and retry (expired or
+    // revoked token). Static tokens, and a second 401, fall through as hard failures.
+    if (res.status === 401 && mayRenew && typeof this.tokenSource === "function") {
+      const renew = (this.tokenSource as RenewableTokenGetter).refreshAfterRejection;
+      if (renew) {
+        try {
+          await renew(accessToken);
+        } catch (cause) {
+          throw new ShopifyAdminRequestError("Shopify token renewal after HTTP 401 failed.", {
+            statusCode: 401,
+            cause,
+          });
+        }
+        return this.requestOnce<T>(query, variables, false);
+      }
+    }
     const rawBody = await res.text();
 
     if (!res.ok) {

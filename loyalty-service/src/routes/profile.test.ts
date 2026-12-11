@@ -79,6 +79,7 @@ function buildApp(
     customerResolver: new InMemoryCustomerResolver({ [SHOPIFY_CUSTOMER_ID]: LOCAL_CUSTOMER_ID }),
     tokenVerifier: new FakeTokenVerifier({ [BEARER_TOKEN]: SHOPIFY_CUSTOMER_ID }),
     appProxySecret: APP_PROXY_SECRET,
+    expectedShopDomain: "myathoorlondon.myshopify.com",
     fragranceProfileDataSource,
     portalVisitRecorder,
   });

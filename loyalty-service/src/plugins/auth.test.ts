@@ -45,6 +45,7 @@ function buildTestApp(): TestHarness {
       resolver,
       tokenVerifier,
       appProxySecret: APP_PROXY_SECRET,
+      expectedShopDomain: "myathoorlondon.myshopify.com",
       // Match on the unprefixed route since this harness registers no /v1 prefix.
       publicRoutes: ["/public"],
     });
@@ -68,7 +69,7 @@ function signedQuery(params: QueryParams): string {
   // auth layer now enforces a +/-5 minute freshness window and FAILS CLOSED when it
   // is absent. Defaulting it here keeps fixtures realistic; an explicit timestamp in
   // `params` still wins, so a staleness test can override it.
-  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), ...params };
+  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), shop: "myathoorlondon.myshopify.com", ...params };
   const withSig = { ...withTimestamp, signature: computeAppProxySignature(withTimestamp, APP_PROXY_SECRET) };
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(withSig)) {
@@ -107,7 +108,7 @@ describe("auth middleware (Req 9.2/9.3/11.3/11.4)", () => {
 
   it("rejects a tampered App Proxy signature and ignores logged_in_customer_id (Req 11.4)", async () => {
     // Sign for one customer, then swap the injected id — signature no longer matches.
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: SHOPIFY_CUSTOMER_ID });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: SHOPIFY_CUSTOMER_ID });
     const tampered = qs.replace(
       `logged_in_customer_id=${SHOPIFY_CUSTOMER_ID}`,
       "logged_in_customer_id=123123123",
@@ -130,7 +131,7 @@ describe("auth middleware (Req 9.2/9.3/11.3/11.4)", () => {
   });
 
   it("treats an anonymous (logged_in_customer_id=0) verified request as unresolvable (Req 9.3)", async () => {
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: "0" });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: "0" });
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
     expect(res.statusCode).toBe(401);
     expect(res.json()).toMatchObject({ error: "identity_resolution_failed" });
@@ -162,7 +163,7 @@ describe("auth middleware (Req 9.2/9.3/11.3/11.4)", () => {
 
   it("rejects a verified identity that maps to no local customer (Req 9.3)", async () => {
     // Sign a request for a Shopify id the resolver does not know.
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: "555000555" });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: "555000555" });
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
     expect(res.statusCode).toBe(401);
     expect(res.json()).toMatchObject({ error: "identity_resolution_failed" });

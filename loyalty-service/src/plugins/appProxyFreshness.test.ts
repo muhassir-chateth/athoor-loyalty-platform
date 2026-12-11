@@ -40,6 +40,7 @@ function build(nowMs: () => number): FastifyInstance {
     registerAuth(scope, {
       resolver: new InMemoryCustomerResolver({ [SHOPIFY_ID]: LOCAL_ID }),
       appProxySecret: SECRET,
+      expectedShopDomain: "myathoorlondon.myshopify.com",
       now: nowMs,
     });
     scope.get("/secure", async (req) => ({ customerId: req.authCtx?.customerId }));
@@ -177,6 +178,7 @@ describe("NB-13 freshness window", () => {
           },
         },
         appProxySecret: SECRET,
+        expectedShopDomain: "myathoorlondon.myshopify.com",
         now: () => T0_MS + 60 * 60 * 1000,
       });
       scope.get("/secure", async () => ({ ok: true }));

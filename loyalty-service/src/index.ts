@@ -1,12 +1,17 @@
+// TLS CA patch — must be the first import so pg/pg-boss inherit it.
+import "./tls-bootstrap.js";
 import { createGuardedMarkdown } from "./redemption/guardedMarkdown.js";
 import { createRewardCheckoutService } from "./redemption/rewardCheckout.js";
+import { createTokenManager } from "./shopify/tokenManager.js";
 import { shopifyRewardCheckoutGateway } from "./shopify/rewardCheckoutGateway.js";
 import { ensureRewardCancellationSubscription } from "./webhooks/rewardCancellationRegistration.js";
 import { handleManualDraftDeleted, MANUAL_REWARDS_LIVE_SHOP, shopifyManualCancellationVerifier } from "./redemption/manualCancellationWebhook.js";
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
+import { stagingAuditPool } from "./privacy/stagingAccessAudit.js";
 import { createPool } from "./db.js";
 import { createQueue } from "./queue.js";
+import { CountingMetafieldFailureRecorder } from "./shopify/metafieldFailureMonitor.js";
 import { PgWebhookEventStore } from "./webhooks/eventStore.js";
 import { PgBossWebhookEnqueuer, WEBHOOK_PROCESS_QUEUE } from "./webhooks/enqueue.js";
 import { LedgerRepository } from "./ledger/repository.js";
@@ -31,6 +36,7 @@ import { DueWorkScheduler, startDueWorkTicker } from "./scheduling/dueWorkSchedu
 import { PgDueWorkStatusSource } from "./scheduling/dueWork.js";
 import { PgLatestBackupSource } from "./reliability/backupRuns.js";
 import { registerExpiryScan } from "./expiry/scheduler.js";
+import { registerRetentionPurgeJob } from "./privacy/retentionPurge.js";
 import {
   PgBossPreExpiryNotifier,
   PRE_EXPIRY_NOTIFY_JOB,
@@ -121,6 +127,36 @@ import { shouldWireLazyEnrollment } from "./bootWiring.js";
  */
 async function main(): Promise<void> {
   const config = loadConfig();
+  const auditUrl = process.env.STAGING_ACCESS_AUDIT_DATABASE_URL;
+  const auditKey = process.env.STAGING_ACCESS_AUDIT_KEY;
+  if ((auditUrl !== undefined || auditKey !== undefined) &&
+      (!auditUrl || !auditKey || !/^[0-9a-f]{64}$/i.test(auditKey))) {
+    throw new Error("The staging access audit requires a writer URL and a 32-byte hex key.");
+  }
+  const auditPool = auditUrl ? stagingAuditPool(config, auditUrl) : undefined;
+
+  // Shopify Admin token manager — auto-renews the 24h client-credentials token
+  // before expiry.  The static SHOPIFY_ADMIN_API_TOKEN is accepted as the seed;
+  // when SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET are also bound the manager
+  // renews silently without any redeploy.  All Shopify Admin clients receive
+  // `() => tokenMgr.getToken()` so every request uses the current token.
+  const tokenMgr = createTokenManager(process.env);
+  // Admin access is available with EITHER a static seed token OR client
+  // credentials alone. Client-credentials-only mode means the service only ever
+  // uses tokens minted for ITS OWN app (no borrowed token from another app).
+  const hasClientCredentials = Boolean(process.env.SHOPIFY_CLIENT_ID && process.env.SHOPIFY_CLIENT_SECRET);
+  const adminAvailable = Boolean(config.shopify.adminApiToken) || hasClientCredentials;
+  if (adminAvailable) {
+    // Prime runs in the background; with a seed token the seed is usable immediately.
+    tokenMgr.prime().catch(e =>
+      process.stderr.write(`[tokenManager] Prime failed: ${e.message}\n`),
+    );
+  }
+  const adminToken = adminAvailable
+    ? Object.assign(() => tokenMgr.getToken(), {
+        refreshAfterRejection: (rejected: string) => tokenMgr.refreshAfterRejection(rejected),
+      })
+    : undefined;
 
   const pool = createPool(config);
   const boss = createQueue(config);
@@ -180,11 +216,11 @@ async function main(): Promise<void> {
   // GraphQL queries and nothing else. `app.log` is not available yet, so the
   // degradation reporter is bound lazily below via the mutable `app` reference.
   let purchaseHistoryDegraded: ((err: unknown, customerId: string) => void) | undefined;
-  const shopifyPurchaseHistory = config.shopify.adminApiToken
+  const shopifyPurchaseHistory = adminToken
     ? new CachingPurchaseHistorySource(
         new ShopifyGraphqlPurchaseHistorySource(
           config.shopify.shopDomain,
-          config.shopify.adminApiToken,
+          adminToken,
           new PgShopifyCustomerIdLookup(pool),
         ),
         {
@@ -212,12 +248,12 @@ async function main(): Promise<void> {
   // `502 upstream_unavailable` via `UnconfiguredPortalOrderSource`. NOT an empty
   // page: this service cannot reach the store, and saying "you have no orders"
   // instead would be the one falsehood §6.3 N1's dedicated 502 exists to avoid.
-  const portalOrderSource = config.shopify.adminApiToken
+  const portalOrderSource = adminToken
     ? new CachingPortalOrderSource(
         new ShopifyPortalOrderSource({
           transport: new ShopifyGraphqlTransport(
             config.shopify.shopDomain,
-            config.shopify.adminApiToken,
+            adminToken,
           ),
           lookup: new PgShopifyCustomerIdLookup(pool),
         }),
@@ -235,11 +271,11 @@ async function main(): Promise<void> {
   // `502`. Never an empty identity or a default consent state: reporting "not
   // subscribed" for a customer Shopify has as subscribed would be inventing a
   // compliance-relevant fact.
-  const portalCustomerWriteSource = config.shopify.adminApiToken
+  const portalCustomerWriteSource = adminToken
     ? {
         transport: new ShopifyGraphqlTransport(
           config.shopify.shopDomain,
-          config.shopify.adminApiToken,
+          adminToken,
         ),
         lookup: new PgShopifyCustomerIdLookup(pool),
       }
@@ -250,12 +286,12 @@ async function main(): Promise<void> {
   // customer-owned data — rather than by the customer-scoped guard. Undefined
   // without a token, in which case the route answers `502` rather than reporting
   // every requested product as deleted.
-  const portalCatalogSource = config.shopify.adminApiToken
+  const portalCatalogSource = adminToken
     ? new CachingPortalCatalogSource(
         new ShopifyPortalCatalogSource({
           transport: new ShopifyGraphqlTransport(
             config.shopify.shopDomain,
-            config.shopify.adminApiToken,
+            adminToken,
           ),
         }),
       )
@@ -273,26 +309,41 @@ async function main(): Promise<void> {
 
   const liveDraftCancellation = config.shopify.shopDomain === MANUAL_REWARDS_LIVE_SHOP
     && config.rewardDraftCancellationEnabled;
-  const liveAdminToken = config.shopify.adminApiToken;
+  const liveAdminToken = adminToken;
   let cancellationReady = false;
   let markdownReady = false;
   if (liveDraftCancellation && liveAdminToken && config.shopify.webhookSecret) {
     try {
+      // Resolve a one-time string token for the synchronous subscription check.
+      // These are production-only paths; on staging liveDraftCancellation is false.
+      const resolvedToken = await liveAdminToken();
       await pool.query("SELECT draft_id FROM manual_reward_reservations LIMIT 0");
       await pool.query("SELECT draft_id FROM manual_reward_reservation_lots LIMIT 0");
-      await ensureRewardCancellationSubscription(config.shopify.shopDomain, liveAdminToken);
+      await ensureRewardCancellationSubscription(config.shopify.shopDomain, resolvedToken);
       cancellationReady = true;
-      await ensureRewardCancellationSubscription(config.shopify.shopDomain, liveAdminToken, undefined, true);
+      await ensureRewardCancellationSubscription(config.shopify.shopDomain, resolvedToken, undefined, true);
       markdownReady = Boolean(config.admin.authSecret);
     } catch {
       // Keep customer redemption disabled when the live setup cannot be verified.
     }
   }
   const checkoutGateway = markdownReady && liveAdminToken && process.env.LIVE_GUARDED_REWARD_CHECKOUT === "true"
-    ? shopifyRewardCheckoutGateway(config.shopify.shopDomain, liveAdminToken)
+    ? shopifyRewardCheckoutGateway(config.shopify.shopDomain, await liveAdminToken())
     : undefined;
 
+  // Shared by the metafield writer below and /health (failed cache writes are visible).
+  const metafieldFailures = new CountingMetafieldFailureRecorder();
   const app = buildApp(config, {
+    metafieldCacheHealth: metafieldFailures,
+    stagingAccessAudit: auditPool && auditKey ? {
+      key: Buffer.from(auditKey, "hex"),
+      record: async (event) => {
+        await auditPool.query(
+          "INSERT INTO staging_privacy.access_events (actor, authentication, method, route) VALUES ($1, $2, $3, $4)",
+          [event.actor, event.authentication, event.method, event.route],
+        );
+      },
+    } : undefined,
     rewardCheckout: checkoutGateway ? createRewardCheckoutService(transactor, ledgerRepo, checkoutGateway) : undefined,
     guardedMarkdown: checkoutGateway ? createGuardedMarkdown(transactor, checkoutGateway) : undefined,
     rewardCheckoutReadiness: liveDraftCancellation ? { cancellationReady, markdownReady } : undefined,
@@ -592,7 +643,7 @@ async function main(): Promise<void> {
   // stub a fake Admin client.
   // ------------------------------------------------------------------------
   const shopDomain = config.shopify.shopDomain;
-  const adminApiToken = config.shopify.adminApiToken;
+  const adminApiToken = adminToken;
 
   // The metafield-cache enqueuer (declared above) is threaded into the webhook
   // worker, the redemption spend, the admin adjustment/credit paths and the
@@ -630,6 +681,7 @@ async function main(): Promise<void> {
     await boss.createQueue(METAFIELD_CACHE_JOB);
     const metafieldWriter = new MetafieldCacheWriter(
       new ShopifyGraphqlMetafieldClient(shopDomain, adminApiToken),
+      { recorder: metafieldFailures },
     );
     // Shared with the admin-triggered reconciliation operation (Req 10.7) so an
     // on-demand run repairs metafield drift exactly like the scheduled job.
@@ -719,7 +771,7 @@ async function main(): Promise<void> {
   // enqueues a cache refresh for the affected customer (Req 13.1). The queue was
   // created above.
   const verifyManualCancellation = liveDraftCancellation && adminApiToken
-    ? shopifyManualCancellationVerifier(adminApiToken, shopDomain)
+    ? shopifyManualCancellationVerifier(await adminApiToken(), shopDomain)
     : undefined;
   await registerWebhookProcessingWorker(boss, {
     cancelManualReward: verifyManualCancellation
@@ -759,6 +811,7 @@ async function main(): Promise<void> {
       return outcome.status === "rewarded" ? { referrerId: outcome.referrerId } : null;
     },
     metafieldEnqueuer,
+    compliance: { db: pool, log: app.log },
     onCacheEnqueueError: (err, customerId) =>
       app.log.warn(
         { err, customerId },
@@ -796,6 +849,12 @@ async function main(): Promise<void> {
   // more invasive than the tidiness is worth. Any job stranded on it by the old
   // cron is cleaned up operationally, not by application code.
   await boss.unschedule(ANALYTICS_REFRESH_JOB);
+  // Daily retention purge of operational records (processed webhook_events > 90 days,
+  // idempotency_keys > 7 days). Counts only are logged.
+  await registerRetentionPurgeJob(scheduler, {
+    db: pool,
+    onResult: (result) => app.log.info({ retentionPurge: result }, "retention purge completed"),
+  });
 
   // (F) Analytics aggregates are NO LONGER refreshed on a schedule (task 24).
   // They have a single consumer — an admin opening the view — so the refresh is
@@ -823,6 +882,7 @@ async function main(): Promise<void> {
     dueWorkTicker.stop();
     await app.close();
     await boss.stop();
+    await auditPool?.end();
     await pool.end();
     process.exit(0);
   };

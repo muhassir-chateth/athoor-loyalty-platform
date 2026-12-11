@@ -890,6 +890,9 @@ export async function buildHarness(
   const config = loadConfig({
     NODE_ENV: "test",
     SHOPIFY_APP_PROXY_SECRET: APP_PROXY_SECRET,
+    // These suites exercise the account-editing surface; the gate itself is
+    // covered by plugins/accountEditingGate tests (default OFF in production).
+    PORTAL_ACCOUNT_EDITING_ENABLED: "true",
   });
   const app = buildApp(config, {
     ...harnessDependencies(db, opts.rateLimit ?? PERMISSIVE, opts.failUpstream ?? false),

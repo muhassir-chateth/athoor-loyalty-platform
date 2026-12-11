@@ -70,6 +70,22 @@ export interface PublicRelation {
 export const PUBLIC_SCHEMA_INVENTORY: readonly PublicRelation[] = [
   // -- ledger core -----------------------------------------------------------
   {
+    name: "manual_reward_reservations",
+    kind: "table",
+    createdBy: "1786800000000_create_manual_reward_reservations.ts",
+    data: "customer_scoped",
+    apiAccess: "none",
+    note: "Checkout holds and their settlement belong to the authorised rewards service.",
+  },
+  {
+    name: "manual_reward_reservation_lots",
+    kind: "table",
+    createdBy: "1786800000000_create_manual_reward_reservations.ts",
+    data: "customer_scoped",
+    apiAccess: "none",
+    note: "Allocations link each checkout hold to the member's original point lots.",
+  },
+  {
     name: "customers",
     kind: "table",
     createdBy: "1784817408986_create-ledger-core.ts",

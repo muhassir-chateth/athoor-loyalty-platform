@@ -10,6 +10,7 @@ import {
 } from "./observability/logRedaction.js";
 import { registerVersioning } from "./plugins/versioning.js";
 import { generateRequestId, registerRequestReference } from "./plugins/requestReference.js";
+import { registerSecurityHeaders } from "./plugins/securityHeaders.js";
 import { webhookRoutes } from "./plugins/webhooks.js";
 import type { WebhookEventStore } from "./webhooks/eventStore.js";
 import type { WebhookEnqueuer } from "./webhooks/enqueue.js";
@@ -64,6 +65,9 @@ import {
 } from "./plugins/authChainCounters.js";
 import type { RedeemDeps } from "./redemption/redeem.js";
 import { API_VERSION } from "./version.js";
+import type { StagingAccessAudit } from "./privacy/stagingAccessAudit.js";
+import { createTtlCache } from "./health/ttlCache.js";
+import type { MetafieldCacheHealth } from "./shopify/metafieldFailureMonitor.js";
 
 /**
  * Optional runtime dependencies injected into the app. In production these are
@@ -72,6 +76,7 @@ import { API_VERSION } from "./version.js";
  * live infrastructure is required.
  */
 export interface AppDependencies {
+  stagingAccessAudit?: StagingAccessAudit;
   webhookEventStore?: WebhookEventStore;
   webhookEnqueuer?: WebhookEnqueuer;
   /**
@@ -82,6 +87,10 @@ export interface AppDependencies {
    * keeps its original shape.
    */
   dueWorkStatus?: DueWorkStatusSource;
+  /** Failed metafield-cache writes, published on /health (counts + class only). */
+  metafieldCacheHealth?: { snapshot(): MetafieldCacheHealth };
+  /** TTL for the DB-backed /health blocks (default 60 s; tests may pass 0). */
+  healthBlockTtlMs?: number;
   /**
    * OPTIONAL read-only view of the most recent successful database backup,
    * surfaced on `/health` (task 29). Supabase Free provides no automated backups
@@ -425,6 +434,8 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
   // §24.2 — `x-request-id` on every response, so a customer can quote a reference
   // from any failure state rather than only from a 500.
   registerRequestReference(app);
+  // Baseline security headers (nosniff, DENY framing, no-referrer, no-store default, HSTS when HTTPS is required).
+  registerSecurityHeaders(app, { hsts: config.requireHttps });
 
   // NOT-FOUND HANDLER, replacing Fastify's own for a PRIVACY reason (task 5.8,
   // Req 2.8, design §24.3).
@@ -490,6 +501,8 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
   // when you need the backup — so its freshness is published here where the
   // existing keep-alive watchdog can fail loudly on it. Also best-effort: a
   // failed lookup omits the block rather than failing the probe.
+  // DB-backed /health blocks are memoised for 60 s (see health/ttlCache.ts).
+  const healthBlocks = createTtlCache(deps.healthBlockTtlMs);
   app.get("/health", async () => {
     const payload: {
       status: string;
@@ -502,6 +515,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
       backups?: { lastSuccessAt: string | null; ageHours: number | null; stale: boolean };
       marketConfig?: MarketConfigDriftReport;
       channels?: ChannelReachabilityReport;
+      metafieldCache?: MetafieldCacheHealth;
     } = { status: "ok", version: API_VERSION };
 
     // WHICH BUILD IS ACTUALLY RUNNING, and WHETHER the enrollment fallback is
@@ -550,10 +564,12 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     // PRIVACY: counts against a closed set of ten labels. No id — not even a
     // masked suffix — no route, no timestamp per request, no IP.
     payload.authChain = authChainCounters.snapshot();
+    // In-memory counters (no I/O): failed loyalty metafield writes since boot / last 24 h.
+    if (deps.metafieldCacheHealth) payload.metafieldCache = deps.metafieldCacheHealth.snapshot();
 
     if (deps.dueWorkStatus) {
       try {
-        payload.scheduling = { overdue: await deps.dueWorkStatus.listOverdue() };
+        payload.scheduling = { overdue: await healthBlocks.get("scheduling", () => deps.dueWorkStatus!.listOverdue()) };
       } catch {
         // Best-effort: liveness must not depend on the scheduling table.
       }
@@ -561,7 +577,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
 
     if (deps.backupStatus) {
       try {
-        const latest = await deps.backupStatus.getLatestSuccessful();
+        const latest = await healthBlocks.get("backups", () => deps.backupStatus!.getLatestSuccessful());
         const freshness = evaluateBackupFreshness(latest, new Date());
         payload.backups = {
           lastSuccessAt: freshness.lastSuccessAt,
@@ -586,7 +602,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     // the probe, because no engine decision depends on those rows.
     if (deps.marketConfigDrift) {
       try {
-        payload.marketConfig = await deps.marketConfigDrift.report();
+        payload.marketConfig = await healthBlocks.get("marketConfig", () => deps.marketConfigDrift!.report());
       } catch {
         // Best-effort: liveness must not depend on the rule-set tables either.
       }
@@ -601,7 +617,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     // instead of an entitlement quietly vanishing for every member.
     if (deps.channelReachability) {
       try {
-        payload.channels = await deps.channelReachability.report();
+        payload.channels = await healthBlocks.get("channels", () => deps.channelReachability!.report());
       } catch {
         // Best-effort: liveness must not depend on the benefit configuration.
       }
@@ -621,6 +637,9 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
   const idempotencyStore = deps.idempotencyStore ?? new InMemoryIdempotencyStore();
   app.register(v1Routes, {
     prefix: "/v1",
+    // Launch: account editing happens in Shopify's native customer account.
+    accountEditingEnabled: config.portalAccountEditingEnabled === true,
+    accessAudit: deps.stagingAccessAudit,
     idempotencyStore,
     customerResolver: deps.customerResolver,
     // A FUNCTION, not a plain read. `deps.lazyEnroller` may be a getter backed by
@@ -633,6 +652,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     authChainCounters,
     tokenVerifier: deps.tokenVerifier,
     appProxySecret: config.shopify.appProxySecret,
+    expectedShopDomain: config.shopify.shopDomain,
     balanceSource: deps.balanceSource,
     rewardCheckout: deps.rewardCheckout,
     entitlementResolver: deps.entitlementResolver,

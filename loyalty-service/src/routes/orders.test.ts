@@ -382,6 +382,7 @@ function buildOrdersApp(options: AppOptions = {}): FastifyInstance {
     customerResolver: new InMemoryCustomerResolver({ [SHOPIFY_CUSTOMER_ID]: LOCAL_CUSTOMER_ID }),
     tokenVerifier: new FakeTokenVerifier({ [BEARER_TOKEN]: SHOPIFY_CUSTOMER_ID }),
     appProxySecret: APP_PROXY_SECRET,
+    expectedShopDomain: "myathoorlondon.myshopify.com",
     portalOrderSource: source,
   });
   return app;
@@ -928,6 +929,7 @@ describe("an un-wired build refuses rather than reporting an empty history", () 
       customerResolver: new InMemoryCustomerResolver({ [SHOPIFY_CUSTOMER_ID]: LOCAL_CUSTOMER_ID }),
       tokenVerifier: new FakeTokenVerifier({ [BEARER_TOKEN]: SHOPIFY_CUSTOMER_ID }),
       appProxySecret: APP_PROXY_SECRET,
+      expectedShopDomain: "myathoorlondon.myshopify.com",
       // portalOrderSource deliberately omitted — the production shape when no
       // Shopify Admin token is configured.
     });

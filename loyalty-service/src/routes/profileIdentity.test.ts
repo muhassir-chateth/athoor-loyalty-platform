@@ -220,9 +220,11 @@ function buildApp(
   const limit = opts.maxRequests === undefined ? {} : { maxRequests: opts.maxRequests };
   app.register(v1Routes, {
     prefix: "/v1",
+    accountEditingEnabled: true,
     customerResolver: new InMemoryCustomerResolver({ [SHOPIFY_CUSTOMER_ID]: CUSTOMER }),
     tokenVerifier: new FakeTokenVerifier({ [BEARER_TOKEN]: SHOPIFY_CUSTOMER_ID }),
     appProxySecret: APP_PROXY_SECRET,
+    expectedShopDomain: "myathoorlondon.myshopify.com",
     identityDeps: { deps, identityRateLimit: limit, consentRateLimit: limit },
     addressDeps: { deps, addressRateLimit: limit },
   });
@@ -919,6 +921,7 @@ describe("the N6-N9 routes register even with NO Shopify source wired", () => {
       customerResolver: new InMemoryCustomerResolver({ [SHOPIFY_CUSTOMER_ID]: CUSTOMER }),
       tokenVerifier: new FakeTokenVerifier({ [BEARER_TOKEN]: SHOPIFY_CUSTOMER_ID }),
       appProxySecret: APP_PROXY_SECRET,
+      expectedShopDomain: "myathoorlondon.myshopify.com",
     });
     await app.ready();
     for (const url of ["/v1/profile/identity", "/v1/profile/addresses", "/v1/profile/consent"]) {

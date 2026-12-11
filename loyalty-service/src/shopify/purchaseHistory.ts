@@ -248,7 +248,7 @@ export class ShopifyGraphqlPurchaseHistorySource implements ShopifyFragranceSour
 
   constructor(
     shopDomain: string,
-    accessToken: string,
+    accessToken: string | (() => Promise<string>),
     private readonly lookup: ShopifyCustomerIdLookup,
     fetchImpl?: FetchLike,
     options: PurchaseHistoryOptions = {},

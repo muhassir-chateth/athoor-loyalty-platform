@@ -17,6 +17,7 @@ import {
 import { registerIdempotency } from "../plugins/idempotency.js";
 import type { IdempotencyStore } from "../idempotency/store.js";
 import { registerAuth, type LazyEnrollerSource } from "../plugins/auth.js";
+import { registerAccountEditingGate } from "../plugins/accountEditingGate.js";
 import type { AuthChainCounters } from "../plugins/authChainCounters.js";
 import { registerBalanceRoute, type CustomerBalanceSource } from "./balance.js";
 import { registerHistoryRoute, type LedgerHistorySource } from "./history.js";
@@ -48,11 +49,15 @@ import {
   type CustomerResolver,
 } from "../auth/identity.js";
 import type { VerifiedCustomerEnroller } from "../enrollment/ensureCustomerEnrollment.js";
+import { registerStagingAccessAudit, type StagingAccessAudit } from "../privacy/stagingAccessAudit.js";
 
 /**
  * Options accepted by the `/v1` router.
  */
 export interface V1RouterOptions {
+  /** When not true (the launch default), portal writes to identity, consent and addresses are refused. */
+  accountEditingEnabled?: boolean;
+  accessAudit?: StagingAccessAudit;
   /**
    * Store backing idempotent replay of state-changing requests (Req 9.6/9.7).
    * Defaults to an in-memory store inside {@link registerIdempotency} so the
@@ -76,6 +81,8 @@ export interface V1RouterOptions {
    * absent, App Proxy requests to customer endpoints are rejected (fail closed).
    */
   appProxySecret?: string;
+  /** This service's shop (SHOPIFY_SHOP_DOMAIN); App Proxy requests from any other store are rejected. */
+  expectedShopDomain?: string;
   /**
    * OPTIONAL lazy-enrollment boundary for a VERIFIED customer with no local row
    * (`enrollment/ensureCustomerEnrollment.ts`). Forwarded to the auth middleware,
@@ -294,9 +301,14 @@ export async function v1Routes(app: FastifyInstance, opts: V1RouterOptions = {})
     resolver: opts.customerResolver ?? new InMemoryCustomerResolver(),
     tokenVerifier: opts.tokenVerifier,
     appProxySecret: opts.appProxySecret,
+    expectedShopDomain: opts.expectedShopDomain,
     lazyEnroller: opts.lazyEnroller,
     counters: opts.authChainCounters,
   });
+  // Launch decision: account details are edited in Shopify's native account.
+  // Registered directly after auth so only authenticated writes reach the gate.
+  registerAccountEditingGate(app, { enabled: opts.accountEditingEnabled === true });
+  if (opts.accessAudit) registerStagingAccessAudit(app, opts.accessAudit);
 
   /**
    * ONE scope-level mapping for a missing customer identity (task 5.2, Req 1.4/2.7).

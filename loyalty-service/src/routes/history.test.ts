@@ -206,6 +206,7 @@ function buildApp(): FastifyInstance {
     customerResolver,
     tokenVerifier,
     appProxySecret: APP_PROXY_SECRET,
+    expectedShopDomain: "myathoorlondon.myshopify.com",
     historySource,
   });
 
@@ -307,6 +308,7 @@ describe("GET /v1/history (Req 6.1–6.7)", () => {
       customerResolver: new InMemoryCustomerResolver({ [SHOPIFY_CUSTOMER_ID]: LOCAL_CUSTOMER_ID }),
       tokenVerifier: new FakeTokenVerifier({ [BEARER_TOKEN]: SHOPIFY_CUSTOMER_ID }),
       appProxySecret: APP_PROXY_SECRET,
+      expectedShopDomain: "myathoorlondon.myshopify.com",
       historySource: new InMemoryLedgerHistorySource(),
     });
     await app2.ready();

@@ -128,6 +128,7 @@ function buildApp(): FastifyInstance {
     customerResolver,
     tokenVerifier,
     appProxySecret: APP_PROXY_SECRET,
+    expectedShopDomain: "myathoorlondon.myshopify.com",
     balanceSource,
   });
 
@@ -140,7 +141,7 @@ function signedQuery(params: QueryParams): string {
   // auth layer now enforces a +/-5 minute freshness window and FAILS CLOSED when it
   // is absent. Defaulting it here keeps fixtures realistic; an explicit timestamp in
   // `params` still wins, so a staleness test can override it.
-  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), ...params };
+  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), shop: "myathoorlondon.myshopify.com", ...params };
   const withSig = { ...withTimestamp, signature: computeAppProxySignature(withTimestamp, APP_PROXY_SECRET) };
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(withSig)) {
@@ -227,6 +228,7 @@ describe("GET /v1/balance (Req 7.5/7.6/8.5, 9.2/9.3)", () => {
       customerResolver: new InMemoryCustomerResolver({ [SHOPIFY_CUSTOMER_ID]: "unknown-local-id" }),
       tokenVerifier: new FakeTokenVerifier({ [BEARER_TOKEN]: SHOPIFY_CUSTOMER_ID }),
       appProxySecret: APP_PROXY_SECRET,
+      expectedShopDomain: "myathoorlondon.myshopify.com",
       balanceSource: new InMemoryCustomerBalanceSource(),
     });
     await app2.ready();

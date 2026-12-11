@@ -48,7 +48,7 @@ function signedQuery(params: QueryParams): string {
   // auth layer now enforces a +/-5 minute freshness window and FAILS CLOSED when it
   // is absent. Defaulting it here keeps fixtures realistic; an explicit timestamp in
   // `params` still wins, so a staleness test can override it.
-  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), ...params };
+  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), shop: "myathoorlondon.myshopify.com", ...params };
   const withSignature = { ...withTimestamp, signature: computeAppProxySignature(withTimestamp, SECRET) };
   const search = new URLSearchParams();
   for (const [k, v] of Object.entries(withSignature)) {
@@ -105,7 +105,7 @@ describe("an enroller assigned after buildApp still reaches the auth plugin", ()
     try {
       const res = await app.inject({
         method: "GET",
-        url: `/v1/balance?${signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A })}`,
+        url: `/v1/balance?${signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A })}`,
       });
 
       // BEFORE THE FIX this was 401 with `no_local_row_fallback_not_wired`,
@@ -131,7 +131,7 @@ describe("an enroller assigned after buildApp still reaches the auth plugin", ()
 
       const res = await app.inject({
         method: "GET",
-        url: `/v1/balance?${signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A })}`,
+        url: `/v1/balance?${signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A })}`,
       });
 
       // If /health claims wired, the chain must NOT report the fallback missing.
@@ -151,7 +151,7 @@ describe("an enroller assigned after buildApp still reaches the auth plugin", ()
     try {
       const before = await app.inject({
         method: "GET",
-        url: `/v1/balance?${signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A })}`,
+        url: `/v1/balance?${signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A })}`,
       });
       expect(before.statusCode).toBe(401);
       expect((await authChainOf(app)).stopPoints).toEqual({
@@ -162,7 +162,7 @@ describe("an enroller assigned after buildApp still reaches the auth plugin", ()
 
       const after = await app.inject({
         method: "GET",
-        url: `/v1/balance?${signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A })}`,
+        url: `/v1/balance?${signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A })}`,
       });
       expect(after.statusCode).not.toBe(401);
       expect((await authChainOf(app)).stopPoints).toEqual({
@@ -191,7 +191,7 @@ describe("an enroller assigned after buildApp still reaches the auth plugin", ()
     try {
       const res = await app.inject({
         method: "GET",
-        url: `/v1/balance?${signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A })}`,
+        url: `/v1/balance?${signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A })}`,
       });
       expect(res.statusCode).not.toBe(401);
     } finally {

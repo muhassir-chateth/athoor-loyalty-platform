@@ -115,7 +115,7 @@ function buildDiscountInput(input: DiscountInput): Record<string, unknown> {
 export class ShopifyGraphqlAdminClient implements ShopifyAdminClient {
   private readonly transport: ShopifyGraphqlTransport;
 
-  constructor(shopDomain: string, accessToken: string, fetchImpl?: FetchLike) {
+  constructor(shopDomain: string, accessToken: string | (() => Promise<string>), fetchImpl?: FetchLike) {
     this.transport = new ShopifyGraphqlTransport(shopDomain, accessToken, fetchImpl);
   }
 
@@ -181,7 +181,7 @@ interface MetafieldsSetData {
 export class ShopifyGraphqlMetafieldClient implements CustomerMetafieldClient {
   private readonly transport: ShopifyGraphqlTransport;
 
-  constructor(shopDomain: string, accessToken: string, fetchImpl?: FetchLike) {
+  constructor(shopDomain: string, accessToken: string | (() => Promise<string>), fetchImpl?: FetchLike) {
     this.transport = new ShopifyGraphqlTransport(shopDomain, accessToken, fetchImpl);
   }
 

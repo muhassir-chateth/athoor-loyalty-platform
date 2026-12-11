@@ -47,6 +47,8 @@ export const AUTH_STOP_POINTS = [
   "app_proxy_signature_invalid",
   /** Signature verified, but the signed timestamp was outside the replay window. */
   "app_proxy_request_expired",
+  /** Signature verified, but the signed `shop` is not this service's store (isolation). */
+  "app_proxy_shop_mismatch",
   /** Signature verified, but Shopify supplied NO `logged_in_customer_id`. */
   "verified_but_no_customer_id",
   /** Signature verified, but the id was `0` — an anonymous storefront session. */
@@ -125,6 +127,9 @@ export function classifyStopPoint(facts: AuthChainOutcomeFacts): AuthStopPoint {
   // send a diagnosis after the wrong layer entirely.
   if (facts.outcome === "app_proxy_request_expired") {
     return "app_proxy_request_expired";
+  }
+  if (facts.outcome === "app_proxy_shop_mismatch") {
+    return "app_proxy_shop_mismatch";
   }
 
   // Everything below is `identity_resolution_failed`, the ambiguous status this

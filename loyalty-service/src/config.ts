@@ -102,6 +102,9 @@ const EnvSchema = z.object({
   ENROLLMENT_LAZY_FALLBACK_ENABLED: boolish.default(false),
 
   REWARD_DRAFT_CANCELLATION_ENABLED: boolish.default(false),
+  // Launch decision: account details are edited in Shopify's native customer account.
+  // Portal writes to identity, consent and addresses stay refused unless this is true.
+  PORTAL_ACCOUNT_EDITING_ENABLED: boolish.default(false),
 
   // Database
   DATABASE_URL: z.string().min(1).optional(),
@@ -117,6 +120,7 @@ export type Env = z.infer<typeof EnvSchema>;
 
 export interface AppConfig {
   rewardDraftCancellationEnabled?: boolean;
+  portalAccountEditingEnabled?: boolean;
   env: Env["NODE_ENV"];
   port: number;
   logLevel: Env["LOG_LEVEL"];
@@ -187,6 +191,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     env: env.NODE_ENV,
     rewardDraftCancellationEnabled: env.REWARD_DRAFT_CANCELLATION_ENABLED,
+    portalAccountEditingEnabled: env.PORTAL_ACCOUNT_EDITING_ENABLED,
     port: env.PORT,
     logLevel: env.LOG_LEVEL,
     requireHttps: env.REQUIRE_HTTPS,

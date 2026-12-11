@@ -69,6 +69,7 @@ function buildHarness(opts: {
     registerAuth(scope, {
       resolver: new InMemoryCustomerResolver(opts.knownCustomers ?? {}),
       appProxySecret: opts.withSecret === false ? undefined : SECRET,
+      expectedShopDomain: "myathoorlondon.myshopify.com",
       lazyEnroller: opts.enroller,
       publicRoutes: ["/public"],
     });
@@ -91,7 +92,7 @@ function signedQuery(params: QueryParams): string {
   // auth layer now enforces a +/-5 minute freshness window and FAILS CLOSED when it
   // is absent. Defaulting it here keeps fixtures realistic; an explicit timestamp in
   // `params` still wins, so a staleness test can override it.
-  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), ...params };
+  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), shop: "myathoorlondon.myshopify.com", ...params };
   const withSignature = { ...withTimestamp, signature: computeAppProxySignature(withTimestamp, SECRET) };
   const search = new URLSearchParams();
   for (const [k, v] of Object.entries(withSignature)) {
@@ -119,7 +120,7 @@ describe("the chain identifies WHERE the request stopped", () => {
     harness = buildHarness({ enroller: { async enrollVerifiedCustomer() { return "local-1"; } } });
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", path_prefix: "/apps/loyalty" });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", path_prefix: "/apps/loyalty" });
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
     expect(res.statusCode).toBe(401);
@@ -140,7 +141,7 @@ describe("the chain identifies WHERE the request stopped", () => {
     harness = buildHarness({});
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: "0" });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: "0" });
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
     expect(res.statusCode).toBe(401);
@@ -157,7 +158,7 @@ describe("the chain identifies WHERE the request stopped", () => {
     harness = buildHarness({});
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A });
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
     expect(res.statusCode).toBe(401);
@@ -178,7 +179,7 @@ describe("the chain identifies WHERE the request stopped", () => {
     });
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A });
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
     expect(res.statusCode).toBe(200);
@@ -197,7 +198,7 @@ describe("the chain identifies WHERE the request stopped", () => {
     });
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A });
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
     expect(res.statusCode).toBe(401);
@@ -215,7 +216,7 @@ describe("the chain identifies WHERE the request stopped", () => {
     });
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A });
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
     expect(res.statusCode).toBe(200);
@@ -230,7 +231,7 @@ describe("the chain identifies WHERE the request stopped", () => {
     harness = buildHarness({});
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A }).replace(
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A }).replace(
       CUSTOMER_A,
       "8888888",
     );
@@ -249,7 +250,7 @@ describe("the chain identifies WHERE the request stopped", () => {
     harness = buildHarness({ withSecret: false });
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A });
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
     expect(res.statusCode).toBe(401);
@@ -266,7 +267,7 @@ describe("the diagnostic leaks nothing", () => {
     await harness.app.ready();
 
     const params = {
-      shop: "athoor",
+      shop: "myathoorlondon.myshopify.com",
       logged_in_customer_id: CUSTOMER_A,
       path_prefix: "/apps/loyalty",
     };
@@ -310,7 +311,7 @@ describe("the diagnostic leaks nothing", () => {
     harness = buildHarness({});
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: "12" });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: "12" });
     await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
     expect(chainOf(harness.logs).maskedCustomerSuffix).toBe("…****");
@@ -320,7 +321,7 @@ describe("the diagnostic leaks nothing", () => {
     harness = buildHarness({ knownCustomers: { [CUSTOMER_A]: "local-existing" } });
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A });
     await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
     expect(chainLines(harness.logs)).toHaveLength(1);
 
@@ -337,12 +338,12 @@ describe("the diagnostic leaks nothing", () => {
     });
     await harness.app.ready();
 
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A });
     await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
     expect(chainLines(harness.logs)[0]!.level).toBe("info");
 
     harness.logs.length = 0;
-    await harness.app.inject({ method: "GET", url: `/secure?${signedQuery({ shop: "athoor" })}` });
+    await harness.app.inject({ method: "GET", url: `/secure?${signedQuery({ shop: "myathoorlondon.myshopify.com" })}` });
     expect(chainLines(harness.logs)[0]!.level).toBe("warn");
   });
 });

@@ -140,6 +140,11 @@ describe("boot wiring regression — index.ts must wire Pg-backed implementation
   it("passes PgDueWorkStatusSource to buildApp as dueWorkStatus", () => {
     expect(indexSource).toMatch(/dueWorkStatus\s*:\s*new\s+PgDueWorkStatusSource\s*\(/);
   });
+  it("shares ONE failure recorder between the metafield writer and /health", () => {
+    expect(indexSource).toMatch(/const\s+metafieldFailures\s*=\s*new\s+CountingMetafieldFailureRecorder\s*\(/);
+    expect(indexSource).toMatch(/metafieldCacheHealth\s*:\s*metafieldFailures/);
+    expect(indexSource).toMatch(/new\s+MetafieldCacheWriter\([\s\S]{0,200}?recorder\s*:\s*metafieldFailures/);
+  });
 
   // -------------------------------------------------------------------------
   // 6b. Latest-backup status source (task 29, Req 13.6 as amended)
@@ -321,7 +326,12 @@ describe("boot wiring regression — Shopify purchase history reaches the profil
   });
 
   it("it is Admin-token gated, so a non-Shopify boot keeps the empty-source fallback", () => {
-    expect(indexSource).toMatch(/config\.shopify\.adminApiToken\s*\n?\s*\?\s*new\s+CachingPurchaseHistorySource/);
+    // The gate is `adminToken`, defined only when admin access exists: a static
+    // seed token OR this app's own client credentials. With neither, the
+    // conditional still falls back to the empty source.
+    expect(indexSource).toMatch(/const\s+adminAvailable\s*=\s*Boolean\(config\.shopify\.adminApiToken\)\s*\|\|\s*hasClientCredentials/);
+    expect(indexSource).toMatch(/const\s+adminToken\s*=\s*adminAvailable/);
+    expect(indexSource).toMatch(/adminToken\s*\n?\s*\?\s*new\s+CachingPurchaseHistorySource/);
   });
 
   it("a degraded read is reported rather than swallowed", () => {

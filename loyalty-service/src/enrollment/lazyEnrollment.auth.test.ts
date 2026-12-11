@@ -69,6 +69,7 @@ function buildHarness(opts: { withSecret?: boolean; withEnroller?: boolean } = {
     registerAuth(scope, {
       resolver: new InMemoryCustomerResolver(),
       appProxySecret: opts.withSecret === false ? undefined : APP_PROXY_SECRET,
+      expectedShopDomain: "myathoorlondon.myshopify.com",
       lazyEnroller: opts.withEnroller === false ? undefined : enroller,
       publicRoutes: ["/public"],
     });
@@ -93,7 +94,7 @@ function signedQuery(params: QueryParams): string {
   // auth layer now enforces a +/-5 minute freshness window and FAILS CLOSED when it
   // is absent. Defaulting it here keeps fixtures realistic; an explicit timestamp in
   // `params` still wins, so a staleness test can override it.
-  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), ...params };
+  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), shop: "myathoorlondon.myshopify.com", ...params };
   const withSignature = { ...withTimestamp, signature: computeAppProxySignature(withTimestamp, APP_PROXY_SECRET),
   };
   const search = new URLSearchParams();
@@ -149,7 +150,7 @@ describe("scenario 8: an unverified App Proxy request cannot enrol", () => {
   });
 
   it("rejects a FORGED signature computed under the wrong secret", async () => {
-    const params = { shop: "athoor", logged_in_customer_id: CUSTOMER_A_SHOPIFY_ID };
+    const params = { shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A_SHOPIFY_ID };
     const forged = computeAppProxySignature(params, "attacker-guessed-secret");
     const search = new URLSearchParams({ ...params, signature: forged });
 
@@ -162,7 +163,7 @@ describe("scenario 8: an unverified App Proxy request cannot enrol", () => {
   it("does not enrol an ANONYMOUS session, even on a validly signed request", async () => {
     // Shopify sends logged_in_customer_id=0 when nobody is logged in. A verified
     // envelope is not a verified customer, so enrollment must not be reached.
-    const qs = signedQuery({ shop: "athoor", logged_in_customer_id: "0" });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: "0" });
 
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
@@ -172,7 +173,7 @@ describe("scenario 8: an unverified App Proxy request cannot enrol", () => {
   });
 
   it("does not enrol when Shopify supplied NO logged_in_customer_id", async () => {
-    const qs = signedQuery({ shop: "athoor", path_prefix: "/apps/loyalty" });
+    const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", path_prefix: "/apps/loyalty" });
 
     const res = await harness.app.inject({ method: "GET", url: `/secure?${qs}` });
 
@@ -192,7 +193,7 @@ describe("scenario 8: an unverified App Proxy request cannot enrol", () => {
     await unverifiable.app.ready();
     try {
       // Signed with the real secret, but the service cannot check it → fail closed.
-      const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A_SHOPIFY_ID });
+      const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A_SHOPIFY_ID });
       const res = await unverifiable.app.inject({ method: "GET", url: `/secure?${qs}` });
 
       expect(res.statusCode).toBe(401);
@@ -229,7 +230,7 @@ describe("scenario 8: an unverified App Proxy request cannot enrol", () => {
     const noEnroller = buildHarness({ withEnroller: false });
     await noEnroller.app.ready();
     try {
-      const qs = signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A_SHOPIFY_ID });
+      const qs = signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A_SHOPIFY_ID });
       const res = await noEnroller.app.inject({ method: "GET", url: `/secure?${qs}` });
 
       // Unchanged behaviour: without the fallback wired, a missing local row is

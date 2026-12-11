@@ -57,6 +57,7 @@ import {
 } from "./earning/clawback.js";
 import type { MetafieldCacheEnqueuer } from "./shopify/metafieldCache.js";
 import type { WebhookEventOutcomeRecorder } from "./webhooks/eventStore.js";
+import { handleComplianceJob, isComplianceTopic, type ComplianceDeps } from "./privacy/complianceWebhooks.js";
 
 /**
  * Runs a unit of work inside a single database transaction. Structurally
@@ -123,6 +124,11 @@ export interface WebhookProcessingDeps {
   advanceReferralStage?: OrderJobDeps["advanceReferralStage"];
   cancelManualReward?: (job: WebhookJob) => Promise<string | undefined>;
   /**
+   * OPTIONAL Shopify privacy-webhook handling (customers/data_request,
+   * customers/redact, shop/redact). When absent those topics are a no-op, as before.
+   */
+  compliance?: ComplianceDeps;
+  /**
    * OPTIONAL observability hook for a FAILED cache-refresh enqueue (task 35).
    * The enqueue is best-effort: the ledger append has already committed, so a
    * queue failure must never fail — or re-run — the earning. Reporting it here
@@ -177,6 +183,11 @@ export async function dispatchWebhookJob(
   job: WebhookJob,
   deps: WebhookProcessingDeps,
 ): Promise<void> {
+  if (isComplianceTopic(job.topic)) {
+    // Never moves a balance, so no cache refresh. Errors propagate for retry.
+    if (deps.compliance) await handleComplianceJob(job, deps.compliance);
+    return;
+  }
   switch (job.topic) {
     case DRAFT_ORDERS_DELETE: {
       const customerId = await deps.cancelManualReward?.(job);

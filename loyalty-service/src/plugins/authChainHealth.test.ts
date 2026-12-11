@@ -49,7 +49,7 @@ function signedQuery(params: QueryParams): string {
   // auth layer now enforces a +/-5 minute freshness window and FAILS CLOSED when it
   // is absent. Defaulting it here keeps fixtures realistic; an explicit timestamp in
   // `params` still wins, so a staleness test can override it.
-  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), ...params };
+  const withTimestamp = { timestamp: String(Math.floor(Date.now() / 1000)), shop: "myathoorlondon.myshopify.com", ...params };
   const withSignature = { ...withTimestamp, signature: computeAppProxySignature(withTimestamp, SECRET) };
   const search = new URLSearchParams();
   for (const [k, v] of Object.entries(withSignature)) {
@@ -74,7 +74,7 @@ describe("/health publishes the auth-chain tally the middleware recorded", () =>
 
       const res = await app.inject({
         method: "GET",
-        url: `/v1/balance?${signedQuery({ shop: "athoor", path_prefix: "/apps/loyalty" })}`,
+        url: `/v1/balance?${signedQuery({ shop: "myathoorlondon.myshopify.com", path_prefix: "/apps/loyalty" })}`,
       });
       expect(res.statusCode).toBe(401);
 
@@ -93,7 +93,7 @@ describe("/health publishes the auth-chain tally the middleware recorded", () =>
     try {
       const res = await app.inject({
         method: "GET",
-        url: `/v1/balance?${signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A })}`,
+        url: `/v1/balance?${signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A })}`,
       });
       expect(res.statusCode).toBe(401);
 
@@ -110,7 +110,7 @@ describe("/health publishes the auth-chain tally the middleware recorded", () =>
     try {
       const res = await app.inject({
         method: "GET",
-        url: `/v1/balance?${signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A })}`,
+        url: `/v1/balance?${signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A })}`,
       });
       expect(res.statusCode).not.toBe(401);
 
@@ -141,7 +141,7 @@ describe("/health publishes the auth-chain tally the middleware recorded", () =>
     try {
       await app.inject({
         method: "GET",
-        url: `/v1/balance?${signedQuery({ shop: "athoor", logged_in_customer_id: CUSTOMER_A })}`,
+        url: `/v1/balance?${signedQuery({ shop: "myathoorlondon.myshopify.com", logged_in_customer_id: CUSTOMER_A })}`,
       });
 
       const res = await app.inject({ method: "GET", url: "/health" });
