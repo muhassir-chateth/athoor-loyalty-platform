@@ -20,6 +20,7 @@ import { registerAuth, type LazyEnrollerSource } from "../plugins/auth.js";
 import { registerAccountEditingGate } from "../plugins/accountEditingGate.js";
 import type { AuthChainCounters } from "../plugins/authChainCounters.js";
 import { registerBalanceRoute, type CustomerBalanceSource } from "./balance.js";
+import { registerPrivilegeRoutes, type PrivilegeRouteDeps } from "./privilege.js";
 import { registerHistoryRoute, type LedgerHistorySource } from "./history.js";
 import { registerOrdersRoutes, type PortalOrderSource } from "./orders.js";
 import { registerCatalogRoutes, type PortalCatalogSource } from "./catalog.js";
@@ -166,6 +167,8 @@ export interface V1RouterOptions {
    * existing behaviour/tests are unchanged.
    */
   redeemDeps?: RedeemDeps;
+  /** THE ATHOOR PRIVILEGE V4.0 member routes; registered only when supplied. */
+  privilegeV4?: PrivilegeRouteDeps;
   /**
    * Dependencies for the referral attribution endpoints (task 25, Req 2.9).
    * Production wires the ledger repo, transactor and pool; when ABSENT the
@@ -481,6 +484,7 @@ export async function v1Routes(app: FastifyInstance, opts: V1RouterOptions = {})
   // not injected (tests/local) the route retains the original 501 fallback so
   // existing behaviour/tests are unchanged; the real handler serves only once
   // deps are wired in index.ts.
+  if (opts.privilegeV4) registerPrivilegeRoutes(app, opts.privilegeV4);
   if (opts.rewardCheckout) registerRewardCheckoutRoutes(app, opts.rewardCheckout);
   const redeemDeps = opts.rewardCheckout ? undefined : opts.redeemDeps;
   app.post(

@@ -1,4 +1,6 @@
-/** Development evaluation only. Pass authoritative Shopify line amounts in GBP pence.
+/** THE ATHOOR PRIVILEGE V4.0 rule set (owner specification v4.0 §6–§9).
+ * Active only when PRIVILEGE_RULE_VERSION=GB-privilege-4.0 (see ruleVersion.ts).
+ * Pass authoritative Shopify line amounts in GBP pence.
  * Never use a browser's prices, variant mappings, eligibility or member identity for checkout. */
 export const version = 'GB-privilege-4.0' as const;
 export const tiers = {
@@ -6,22 +8,24 @@ export const tiers = {
   Gold: { spend: 75000, fifths: 7 }, 'VIP Royal': { spend: 150000, fifths: 8 },
 } as const;
 export type Tier = keyof typeof tiers;
-export interface ProductRule { name: string; price: number; points: number; floor: number | null; }
+export interface ProductRule { name: string; sku: string; price: number; points: number; floor: number | null; }
 // Each multipack is one permanent Shopify variant. The £110 collection is a different product.
 export const catalogue: Readonly<Record<string, ProductRule>> = Object.freeze({
-  '51365109432659': { name: 'Identity', price: 5000, points: 50, floor: 4200 },
-  '54335785992531': { name: 'Identity · two bottles', price: 7999, points: 60, floor: null },
-  '54335786025299': { name: 'Identity · three bottles', price: 11499, points: 80, floor: null },
-  '51365116510547': { name: 'Old Money', price: 4500, points: 40, floor: 4000 },
-  '54336193823059': { name: 'Old Money · two bottles', price: 7250, points: 50, floor: null },
-  '54336193855827': { name: 'Old Money · three bottles', price: 10499, points: 60, floor: null },
-  '51365111202131': { name: 'Gissah D’Aura', price: 4500, points: 40, floor: 4000 },
-  '54336177537363': { name: 'Gissah D’Aura · two bottles', price: 7250, points: 50, floor: null },
-  '54336177570131': { name: 'Gissah D’Aura · three bottles', price: 10499, points: 60, floor: null },
-  '53326393966931': { name: 'The House Collection', price: 10999, points: 60, floor: null },
+  '51365109432659': { name: 'Identity', sku: 'MAL-IDE-50ML', price: 5000, points: 50, floor: 4200 },
+  '54335785992531': { name: 'Identity · two bottles', sku: 'MAL-IDE-50ML-X2', price: 7999, points: 60, floor: null },
+  '54335786025299': { name: 'Identity · three bottles', sku: 'MAL-IDE-50ML-X3', price: 11499, points: 80, floor: null },
+  '51365116510547': { name: 'Old Money', sku: 'MAL-OLM-50ML', price: 4500, points: 40, floor: 4000 },
+  '54336193823059': { name: 'Old Money · two bottles', sku: 'MAL-OLM-50ML-X2', price: 7250, points: 50, floor: null },
+  '54336193855827': { name: 'Old Money · three bottles', sku: 'MAL-OLM-50ML-X3', price: 10499, points: 60, floor: null },
+  '51365111202131': { name: 'Gissah D’Aura', sku: 'MAL-GDA-50ML', price: 4500, points: 40, floor: 4000 },
+  '54336177537363': { name: 'Gissah D’Aura · two bottles', sku: 'MAL-GDA-50ML-X2', price: 7250, points: 50, floor: null },
+  '54336177570131': { name: 'Gissah D’Aura · three bottles', sku: 'MAL-GDA-50ML-X3', price: 10499, points: 60, floor: null },
+  '53326393966931': { name: 'The House Collection', sku: 'MAL-HOUSE-3X50ML', price: 10999, points: 60, floor: null },
 });
 export interface Line {
   variant: string; quantity: number; unitPrice: number; compareAt: number | null;
+  /** Shopify SKU. Matches the rule when the variant id differs (e.g. the staging store). */
+  sku?: string | null;
   // Supplied by the trusted provider after excluding gift cards and exploded bundle components.
   merchandise: boolean;
 }
@@ -34,8 +38,18 @@ function check(basket: Basket) {
     if (!integer(l.quantity) || l.quantity < 1 || l.quantity > 9999 || !integer(l.unitPrice) || !integer(l.unitPrice*l.quantity) || l.unitPrice > 100000000 || (l.compareAt !== null && !integer(l.compareAt)) || typeof l.merchandise !== 'boolean') throw Error('Invalid merchandise line');
   }
 }
+const bySku: ReadonlyMap<string, ProductRule> = new Map(Object.values(catalogue).map(r => [r.sku, r]));
+/** The configured rule for a variant id, else for its SKU. Unconfigured products earn zero. */
+export function ruleFor(variant: string, sku?: string | null): ProductRule | undefined {
+  if (Object.hasOwn(catalogue, variant)) return catalogue[variant];
+  return sku ? bySku.get(sku) : undefined;
+}
+/** Legacy tier ids (customers.tier) mapped to the V4 names. Tier thresholds are identical. */
+export const tierFromLegacy: Readonly<Record<string, Tier>> = {
+  bronze: 'Bronze', silver: 'Silver', gold: 'Gold', royal_vip: 'VIP Royal',
+};
 function matched(line: Line) {
-  const rule = Object.hasOwn(catalogue,line.variant) ? catalogue[line.variant] : undefined;
+  const rule = ruleFor(line.variant, line.sku);
   if (!line.merchandise || !rule || rule.price !== line.unitPrice) return;
   if (rule.floor !== null && (line.compareAt ?? 0) > line.unitPrice) return;
   return rule;

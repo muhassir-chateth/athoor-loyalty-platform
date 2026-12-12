@@ -66,6 +66,9 @@ import { addMonths, createExpiringPointLot, LOT_EXPIRY_MONTHS } from "../ledger/
 import { advanceTier, tierMultiplier, type Tier } from "../tier/tier.js";
 import { recordTierChange, TIER_CHANGE_REASON_PAID_ORDER } from "../tier/tierHistory.js";
 import type { WebhookJob } from "../webhooks/enqueue.js";
+import { isV4Active } from "../privilege/ruleVersion.js";
+import { v4InputsFromOrder, type OrdersPaidLike, type V4OrderInputs } from "../privilege/v4Order.js";
+import { recordV4PaidOrder } from "../privilege/v4Earning.js";
 
 /** The exact first-purchase earning amount (Requirement 2.5). */
 export const FIRST_PURCHASE_POINTS = 100 as const;
@@ -115,6 +118,12 @@ export interface OrderEarnInput {
   email?: string | null;
   /** X-Shopify-Webhook-Id, recorded on the ledger entries for traceability. */
   sourceEventId?: string | null;
+  /**
+   * THE ATHOOR PRIVILEGE V4.0 inputs. When present the order earns
+   * product-specific points held PENDING until delivery + the return window,
+   * and no first-purchase bonus is created (owner specification v4.0 §6, §8, §10).
+   */
+  v4?: V4OrderInputs;
 }
 
 /**
@@ -152,6 +161,8 @@ export type OrderEarnOutcome =
       tierChanged: boolean;
       /** The customer's lifetime spend (GBP) after adding this order. */
       lifetimeSpendGBP: number;
+      /** V4 only: the pending earning recorded for this order (credited at maturity). */
+      v4PendingPoints?: number;
     }
   | { status: "no_earning"; customerId: string; orderReference: number }
   | { status: "already_earned"; customerId: string; orderReference: number };
@@ -328,6 +339,39 @@ export async function earnOrder(
   ]);
   if ((alreadyEarned.rowCount ?? alreadyEarned.rows.length) > 0) {
     return { status: "already_earned", customerId, orderReference: input.shopifyOrderId };
+  }
+
+  // (4-V4) THE ATHOOR PRIVILEGE V4.0: product-specific pending earning. Tier spend
+  // still counts now (lifetime qualification, never lowered). `firstPurchase`
+  // keeps its meaning — "the customer's first paid order" — so the approved
+  // delivery privilege unlocks exactly as before, but no bonus points are created.
+  if (input.v4) {
+    const recorded = await recordV4PaidOrder(executor, {
+      customerId,
+      shopifyOrderId: input.shopifyOrderId,
+      legacyTier: tierAtTime,
+      inputs: input.v4,
+    });
+    if (!recorded) {
+      return { status: "already_earned", customerId, orderReference: input.shopifyOrderId };
+    }
+    const spend = currentSpend + input.eligibleTotal;
+    const advanced = advanceTier(tierAtTime, spend);
+    await executor.query(UPDATE_CUSTOMER_TOTALS_SQL, [customerId, input.eligibleTotal, advanced]);
+    const changed = await recordTierChange(executor, customerId, tierAtTime, advanced, TIER_CHANGE_REASON_PAID_ORDER);
+    return {
+      status: "earned",
+      customerId,
+      orderReference: input.shopifyOrderId,
+      entries: [],
+      orderPoints: 0,
+      firstPurchase: recorded.firstOrder,
+      tierAtTime,
+      tier: advanced,
+      tierChanged: changed,
+      lifetimeSpendGBP: spend,
+      v4PendingPoints: recorded.target,
+    };
   }
 
   // (4) Earning maths: multiplier from the tier held at processing time (Req 2.4).
@@ -591,11 +635,12 @@ export async function handleOrdersPaidJob(
   }
 
   const { shopifyOrderId, shopifyCustomerId, eligibleTotal, email } = extractOrderInput(job.payload);
+  const v4 = isV4Active() ? v4InputsFromOrder(job.payload as OrdersPaidLike) : undefined;
 
   return deps.transactor.transaction(async (tx) => {
     const outcome = await earnOrder(
       deps.repo,
-      { shopifyCustomerId, shopifyOrderId, eligibleTotal, email, sourceEventId: job.webhookId },
+      { shopifyCustomerId, shopifyOrderId, eligibleTotal, email, sourceEventId: job.webhookId, v4 },
       tx,
     );
 
@@ -604,7 +649,8 @@ export async function handleOrdersPaidJob(
     // (`no_earning`) is not a qualifying purchase event. The referral module
     // itself enforces "exactly once" via `referrals.purchase_rewarded` and
     // declines when `isFirstPaidPurchase` is false.
-    if (deps.advanceReferralStage && outcome.status === "earned") {
+    // Under V4 the referral is decided at maturity (privilege/v4Earning.ts).
+    if (deps.advanceReferralStage && outcome.status === "earned" && !v4) {
       const referralAward = await deps.advanceReferralStage(
         {
           referredCustomerId: outcome.customerId,

@@ -1,0 +1,210 @@
+/**
+ * THE ATHOOR PRIVILEGE V4.0 — end-to-end against a real Postgres with every
+ * migration applied. Runs only when V4_TEST_DATABASE_URL points at a throwaway
+ * database (never staging or production); otherwise skipped.
+ *
+ * Expected values come from the owner specification v4.0 §6–§10, not from the code.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import pg from "pg";
+import { LedgerRepository, type Queryable } from "../ledger/repository.js";
+import { dispatchWebhookJob } from "../worker.js";
+import { runV4Maturity, type DeliveryEvidence } from "./v4Earning.js";
+import { redeemV4, type V4DiscountGateway } from "./v4Redemption.js";
+import { ensureCustomerEnrollment } from "../enrollment/ensureCustomerEnrollment.js";
+import { privilegePosition } from "../routes/privilege.js";
+import { consumeLotsFifo } from "../ledger/balance.js";
+
+const URL = process.env.V4_TEST_DATABASE_URL;
+const d = URL ? describe : describe.skip;
+const DAY = 86_400_000;
+
+let pool: pg.Pool;
+let repo: LedgerRepository;
+const transactor = {
+  async transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T> {
+    const c = await pool.connect();
+    try { await c.query("BEGIN"); const r = await fn(c as unknown as Queryable); await c.query("COMMIT"); return r; }
+    catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
+  },
+};
+const deps = () => ({ repo, transactor } as never);
+let seq = Date.now() * 1000;
+const line = (sku: string, price: string, quantity = 1, allocations: Array<[number, string]> = []) => ({
+  id: ++seq, variant_id: ++seq, sku, quantity, price, gift_card: false,
+  discount_allocations: allocations.map(([i, a]) => ({ amount: a, discount_application_index: i })),
+});
+async function paid(customer: number, lines: unknown[], apps: unknown[] = [], subtotal?: string) {
+  const id = ++seq;
+  const total = (lines as Array<{ price: string; quantity: number }>).reduce((s, l) => s + Number(l.price) * l.quantity, 0);
+  await dispatchWebhookJob({ webhookId: `w${id}`, topic: "orders/paid", shopDomain: "t", payload: {
+    id, customer: { id: customer }, currency: "GBP", presentment_currency: "GBP",
+    current_subtotal_price: subtotal ?? total.toFixed(2), line_items: lines, discount_applications: apps,
+    processed_at: new Date(Date.now() - 60 * DAY).toISOString(),
+  } }, deps());
+  return id;
+}
+const q = async <R extends pg.QueryResultRow>(sql: string, v: unknown[] = []) => (await pool.query<R>(sql, v)).rows;
+const local = async (shopifyId: number) => (await q<{ id: string }>("SELECT id FROM customers WHERE shopify_customer_id = $1", [shopifyId]))[0]!.id;
+const v4Points = async (id: string) => Number((await q<{ s: string }>("SELECT COALESCE(sum(remaining_points),0)::text s FROM point_lots WHERE customer_id=$1 AND rule_version='GB-privilege-4.0'", [id]))[0]!.s);
+const legacyPoints = async (id: string) => Number((await q<{ s: string }>("SELECT COALESCE(sum(remaining_points),0)::text s FROM point_lots WHERE customer_id=$1 AND rule_version IS NULL", [id]))[0]!.s);
+const target = async (order: number) => (await q<{ target_points: number; status: string }>("SELECT target_points, status FROM v4_orders WHERE shopify_order_id=$1", [order]))[0]!;
+const delivered = (daysAgo: number | null): ((id: string) => Promise<DeliveryEvidence>) =>
+  async () => ({ deliveredAt: daysAgo === null ? null : new Date(Date.now() - daysAgo * DAY), cancelled: false });
+
+d("THE ATHOOR PRIVILEGE V4.0 — live lifecycle on Postgres", () => {
+  beforeAll(async () => {
+    process.env.PRIVILEGE_RULE_VERSION = "GB-privilege-4.0";
+    pool = new pg.Pool({ connectionString: URL });
+    repo = new LedgerRepository(pool);
+  });
+  afterAll(async () => { delete process.env.PRIVILEGE_RULE_VERSION; await pool?.end(); });
+  beforeEach(() => { seq += 1000; });
+
+  it("signup earns no points under V4 (§8) but the member is enrolled", async () => {
+    const out = await transactor.transaction((tx) => ensureCustomerEnrollment({ repo }, { shopifyCustomerId: ++seq, trigger: "webhook_customers_create" }, tx));
+    expect(out.signupAward).toBe("skipped_v4_no_signup_points");
+    expect(out.pointsAwarded).toBe(0);
+  });
+
+  it("Bronze single Identity: 50 pending, no first-purchase bonus, spend counts (§6, §8)", async () => {
+    const c = ++seq;
+    const order = await paid(c, [line("MAL-IDE-50ML", "50.00")]);
+    const id = await local(c);
+    expect(await target(order)).toEqual({ target_points: 50, status: "pending" });
+    expect(await q("SELECT 1 FROM ledger_entries WHERE customer_id=$1", [id])).toHaveLength(0);
+    expect(Number((await q<{ s: string }>("SELECT lifetime_spend_gbp::text s FROM customers WHERE id=$1", [id]))[0]!.s)).toBe(50);
+  });
+
+  it("bundles earn their fixed points once; the House Collection earns 60; The Collection (£110) earns 0", async () => {
+    const c = ++seq;
+    expect((await target(await paid(c, [line("MAL-IDE-50ML-X3", "114.99")]))).target_points).toBe(80);
+    expect((await target(await paid(c, [line("MAL-OLM-50ML-X2", "72.50")]))).target_points).toBe(50);
+    expect((await target(await paid(c, [line("MAL-HOUSE-3X50ML", "109.99")]))).target_points).toBe(60);
+    expect((await target(await paid(c, [line("MAL-COMBO-3X50ML", "110.00")]))).target_points).toBe(0);
+  });
+
+  it("tier multiplier applies to purchase points, rounded once per order (§6, §9)", async () => {
+    const c = ++seq;
+    await paid(c, [line("MAL-IDE-50ML", "50.00", 16)]); // £800 → Gold for the NEXT order
+    const order = await paid(c, [line("MAL-IDE-50ML", "50.00"), line("MAL-OLM-50ML", "45.00")]);
+    expect((await target(order)).target_points).toBe(126); // (50 + 40) × 1.4
+  });
+
+  it("ATHOOR15 order: zero purchase points, tier spend still counts (§8, §9)", async () => {
+    const c = ++seq;
+    const order = await paid(c, [line("MAL-IDE-50ML", "50.00", 1, [[0, "7.50"]])], [{ type: "discount_code", code: "ATHOOR15", target_type: "line_item" }], "42.50");
+    expect((await target(order)).target_points).toBe(0);
+    expect(Number((await q<{ s: string }>("SELECT lifetime_spend_gbp::text s FROM customers WHERE id=$1", [await local(c)]))[0]!.s)).toBe(42.5);
+  });
+
+  it("free-shipping discounts (delivery privilege) are not a promotion", async () => {
+    const c = ++seq;
+    const order = await paid(c, [line("MAL-GDA-50ML", "45.00")], [{ type: "discount_code", code: "ATH-DLV-ABCDEFGH", target_type: "shipping_line" }]);
+    expect((await target(order)).target_points).toBe(40);
+  });
+
+  it("matures only after verified delivery + 30 days; credits a non-expiring V4 lot once", async () => {
+    const c = ++seq;
+    const order = await paid(c, [line("MAL-IDE-50ML", "50.00")]);
+    const id = await local(c);
+    await runV4Maturity({ repo, transactor, delivery: delivered(null) });
+    expect((await target(order)).status).toBe("pending");
+    await q("UPDATE v4_orders SET delivered_at = NULL WHERE shopify_order_id = $1", [order]);
+    await runV4Maturity({ repo, transactor, delivery: delivered(10) });
+    expect((await target(order)).status).toBe("pending");
+    await q("UPDATE v4_orders SET delivered_at = now() - interval '31 days' WHERE shopify_order_id = $1", [order]);
+    await runV4Maturity({ repo, transactor, delivery: delivered(31) });
+    await runV4Maturity({ repo, transactor, delivery: delivered(31) });
+    expect((await target(order)).status).toBe("matured");
+    expect(await v4Points(id)).toBe(50);
+    expect(await q("SELECT expires_at FROM point_lots WHERE customer_id=$1", [id])).toEqual([{ expires_at: null }]);
+  });
+
+  it("referral: 50 points after the friend's first order of £38+ matures; below £38 is ineligible (§8)", async () => {
+    const referrer = ++seq; await paid(referrer, [line("MAL-OLM-50ML", "45.00")]);
+    const rid = await local(referrer);
+    for (const [price, expected] of [["50.00", "credited"], ["30.00", "ineligible"]] as const) {
+      const friend = ++seq;
+      await transactor.transaction((tx) => ensureCustomerEnrollment({ repo }, { shopifyCustomerId: friend, trigger: "webhook_customers_create" }, tx));
+      await q("UPDATE customers SET referred_by = $2 WHERE shopify_customer_id = $1", [friend, rid]);
+      const sku = price === "50.00" ? "MAL-IDE-50ML" : "MAL-SAMPLE-3SET";
+      const order = await paid(friend, [line(sku, price)]);
+      await q("UPDATE v4_orders SET delivered_at = now() - interval '31 days' WHERE shopify_order_id = $1", [order]);
+      await runV4Maturity({ repo, transactor, delivery: delivered(31) });
+      expect((await q<{ decision: string }>("SELECT decision FROM v4_referral_reviews WHERE referred_customer_id = $1", [await local(friend)]))[0]!.decision).toBe(expected);
+    }
+    expect((await q<{ points: number }>("SELECT points FROM v4_referral_reviews WHERE referrer_id=$1 AND decision='credited'", [rid])).length).toBe(1);
+  });
+
+  it("redemption spends V4 points only, mints a single-bottle code with the £45 minimum, and is idempotent", async () => {
+    const c = ++seq; const order = await paid(c, [line("MAL-IDE-50ML", "50.00", 3)]); // 150 points
+    const id = await local(c);
+    await q("UPDATE v4_orders SET delivered_at = now() - interval '31 days' WHERE shopify_order_id = $1", [order]);
+    await runV4Maturity({ repo, transactor, delivery: delivered(31) });
+    // a protected legacy balance, which V4 rewards must never touch
+    const legacy = await repo.append({ customerId: id, entryType: "adjust", points: 300, reason: "legacy_fixture" }, pool);
+    await q("INSERT INTO point_lots (customer_id, ledger_entry_id, original_points, remaining_points) VALUES ($1,$2,300,300)", [id, legacy.id]);
+    const calls: unknown[] = [];
+    const gateway: V4DiscountGateway = {
+      eligibleVariants: async (skus) => skus.map((s, i) => ({ gid: `gid://shopify/ProductVariant/${i + 1}`, sku: s })),
+      createCode: async (input) => { calls.push(input); return "gid://shopify/DiscountCodeNode/77"; },
+    };
+    await expect(redeemV4(id, 1000, "k-10", { repo, transactor, gateway })).rejects.toMatchObject({ code: "insufficient_points" });
+    const r = await redeemV4(id, 500, "k-5", { repo, transactor, gateway });
+    expect(r).toMatchObject({ status: "issued", points: 100, minimumPence: 4500 });
+    expect(calls[0]).toMatchObject({ amountGbp: "5.00", minimumGbp: "45.00" });
+    expect((calls[0] as { variantGids: string[] }).variantGids).toHaveLength(3); // the three single bottles, no bundles
+    expect(await redeemV4(id, 500, "k-5", { repo, transactor, gateway })).toMatchObject({ status: "replayed", code: r.code });
+    expect(await v4Points(id)).toBe(50);
+    expect(await legacyPoints(id)).toBe(300);
+    // Shopify failure → points restored exactly once
+    const failing: V4DiscountGateway = { ...gateway, createCode: async () => { throw new Error("shopify down"); } };
+    await paid(c, [line("MAL-IDE-50ML", "50.00", 2)]);
+    await q("UPDATE v4_orders SET delivered_at = now() - interval '31 days' WHERE customer_id = $1 AND status='pending'", [id]);
+    await runV4Maturity({ repo, transactor, delivery: delivered(31) });
+    const before = await v4Points(id);
+    await expect(redeemV4(id, 500, "k-fail", { repo, transactor, gateway: failing })).rejects.toMatchObject({ code: "code_not_issued" });
+    expect(await v4Points(id)).toBe(before);
+    // and legacy redemption under V4 draws on legacy lots only
+    await transactor.transaction((tx) => consumeLotsFifo(id, 250, tx, new Date(), "legacy"));
+    expect(await legacyPoints(id)).toBe(50);
+    expect(await v4Points(id)).toBe(before);
+    const position = await privilegePosition(pool, id);
+    expect(position?.points.available).toBe(before);
+    expect(position?.legacy.points).toBe(50);
+  });
+
+  it("loyalty-discounted order earns on paid value; partial refund restores reward points and shrinks the earning", async () => {
+    const c = ++seq;
+    const order = await paid(c, [line("MAL-IDE-50ML", "50.00"), line("MAL-OLM-50ML", "45.00")],
+      [{ type: "discount_code", code: "ATH-ABCD-EFGH", target_type: "line_item" }]);
+    // no allocation shown above, so re-record with the reward split 5.26 / 4.74
+    await q("DELETE FROM v4_orders WHERE shopify_order_id=$1", [order]);
+    const o2 = await paid(c, [line("MAL-IDE-50ML", "50.00", 1, [[0, "5.26"]]), line("MAL-OLM-50ML", "45.00", 1, [[0, "4.74"]])],
+      [{ type: "discount_code", code: "ATH-ABCD-EFGH", target_type: "line_item" }], "85.00");
+    const before = await target(o2);
+    expect(before.target_points).toBe(Math.floor(50 * 4474 / 5000 + 40 * 4026 / 4500)); // 44 + 35 = 80 → 80
+    const row = (await q<{ basket: { lines: Array<{ lineItemId: string }> } }>("SELECT basket FROM v4_orders WHERE shopify_order_id=$1", [o2]))[0]!;
+    await dispatchWebhookJob({ webhookId: `r${o2}`, topic: "refunds/create", shopDomain: "t", payload: {
+      id: o2 + 1, order_id: o2, refund_line_items: [{ line_item_id: row.basket.lines[1]!.lineItemId, quantity: 1, subtotal: "40.26" }],
+    } }, deps());
+    const after = await target(o2);
+    expect(after.target_points).toBe(44); // Identity only
+    const restored = await q<{ points: string }>("SELECT points::text FROM ledger_entries WHERE customer_id=$1 AND reason='v4_reward_restored'", [await local(c)]);
+    expect(restored.map((r) => Number(r.points))).toEqual([94]); // floor(474 / 5)
+    // replay of the same refund changes nothing
+    await dispatchWebhookJob({ webhookId: `r2${o2}`, topic: "refunds/create", shopDomain: "t", payload: {
+      id: o2 + 1, order_id: o2, refund_line_items: [{ line_item_id: row.basket.lines[1]!.lineItemId, quantity: 1, subtotal: "40.26" }],
+    } }, deps());
+    expect((await q("SELECT 1 FROM ledger_entries WHERE customer_id=$1 AND reason='v4_reward_restored'", [await local(c)]))).toHaveLength(1);
+  });
+
+  it("cancellation voids a pending earning and removes the spend from tier qualification", async () => {
+    const c = ++seq;
+    const order = await paid(c, [line("MAL-IDE-50ML", "50.00")]);
+    await dispatchWebhookJob({ webhookId: `c${order}`, topic: "orders/cancelled", shopDomain: "t", payload: { id: order } }, deps());
+    expect(await target(order)).toEqual({ target_points: 0, status: "void" });
+    expect(Number((await q<{ s: string }>("SELECT lifetime_spend_gbp::text s FROM customers WHERE shopify_customer_id=$1", [c]))[0]!.s)).toBe(0);
+  });
+});

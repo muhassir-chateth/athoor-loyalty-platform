@@ -1,4 +1,5 @@
 import { lockRewardCheckoutPricing } from "./guardedMarkdown.js";
+import { legacyPool } from "../privilege/ruleVersion.js";
 import { computeSpendableBalance } from "../ledger/balance.js";
 import type { LedgerRepository, Queryable } from "../ledger/repository.js";
 import { getRewardOrThrow, type RewardId } from "../rewards/catalog.js";
@@ -55,7 +56,7 @@ export function createRewardCheckoutService(db: Transactor, repo: LedgerReposito
         return await withManualRewardCustomer(db, customerId, async (tx, customer) => {
           await lockRewardCheckoutPricing(tx);
           if (await activeDraft(tx, customerId)) throw new RewardCheckoutError("active_checkout");
-          if (await computeSpendableBalance(customerId, tx) < reward.cost) throw new RewardCheckoutError("insufficient_points");
+          if (await computeSpendableBalance(customerId, tx, undefined, legacyPool()) < reward.cost) throw new RewardCheckoutError("insufficient_points");
           created = await checkout.create(customer, items, amount);
           if (!created.verified.tags?.includes(manualRewardDraftTag(created.id))) throw new RewardCheckoutError("checkout_unavailable");
           await saveManualReservation(tx, repo, customerId, customer, created.id, reward, created.verified, amount);

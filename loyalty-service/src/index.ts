@@ -74,6 +74,10 @@ import {
 import { PgWishlistWriteStore } from "./routes/wishlist.js";
 import { PgPortalRedemptionSource } from "./routes/redemptions.js";
 import { ShopifyGraphqlTransport } from "./shopify/graphqlClient.js";
+import { isV4Active } from "./privilege/ruleVersion.js";
+import { runV4Maturity } from "./privilege/v4Earning.js";
+import { shopifyDeliveryEvidence, V4_MATURITY_CRON, V4_MATURITY_JOB } from "./privilege/v4Delivery.js";
+import { shopifyV4Gateway } from "./privilege/v4Redemption.js";
 import { PgFragranceProfileDataSource } from "./profile/fragranceProfile.js";
 import { PgPortalVisitRecorder, PgProfilePreferenceStore } from "./routes/profile.js";
 import { buildExportReaders } from "./privacy/exportComposition.js";
@@ -477,6 +481,20 @@ async function main(): Promise<void> {
     // Real `POST /v1/redeem` handler (design.md route table; Req 3.2–3.11): the
     // append-only ledger repo, the atomic transactor, and the pg-boss discount-
     // code enqueuer (the queue was created above).
+    // THE ATHOOR PRIVILEGE V4.0 member routes — only when the V4 rule version is
+    // active and Admin access exists (codes are minted in Shopify).
+    privilegeV4: isV4Active() && adminToken
+      ? {
+          db: pool,
+          redeem: {
+            repo: ledgerRepo,
+            transactor,
+            gateway: shopifyV4Gateway(async (query, variables) => ({
+              data: await new ShopifyGraphqlTransport(config.shopify.shopDomain, adminToken).request(query, variables),
+            })),
+          },
+        }
+      : undefined,
     redeemDeps: {
       repo: ledgerRepo,
       transactor,
@@ -856,6 +874,24 @@ async function main(): Promise<void> {
     preExpiry: { transactor, notifier: new PgBossPreExpiryNotifier(boss) },
   });
 
+  // (B2) THE ATHOOR PRIVILEGE V4.0 maturity: pending earnings become available
+  // once Shopify shows the order delivered and the 30-day return window after
+  // delivery has passed; first-order referrals are decided at the same moment.
+  if (isV4Active() && adminApiToken) {
+    const transport = new ShopifyGraphqlTransport(shopDomain, adminApiToken);
+    const runMaturity = async () => {
+      const result = await runV4Maturity({
+        repo: ledgerRepo,
+        transactor,
+        delivery: shopifyDeliveryEvidence(transport),
+      });
+      app.log.info({ v4Maturity: { ...result, credited: result.credited.length } }, "V4 maturity run completed");
+      for (const customerId of new Set(result.credited)) {
+        await metafieldEnqueuer?.enqueueMetafieldCache({ customerId }).catch(() => undefined);
+      }
+    };
+    await scheduler.schedule(V4_MATURITY_JOB, V4_MATURITY_CRON, runMaturity);
+  }
   // Retire the analytics cron entry left in `pgboss.schedule` by earlier deploys.
   // This is what stops new jobs being published onto a queue nothing consumes any
   // more (the refresh is read-triggered). Idempotent: a no-op once removed.

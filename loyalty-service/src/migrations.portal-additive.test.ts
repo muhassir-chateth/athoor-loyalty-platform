@@ -588,6 +588,16 @@ const CONSTRAINT_WIDENING_MIGRATIONS: readonly string[] = [
 const LEDGER_RESERVATION_MIGRATIONS: readonly string[] = [
   "1786800000000_create_manual_reward_reservations.ts",
 ];
+/**
+ * PRIVILEGE V4 CLASS (THE ATHOOR PRIVILEGE V4.0). Creates its two own tables and
+ * adds ONE nullable column to point_lots (`rule_version`, NULL = every existing
+ * lot keeps its legacy meaning). Its own narrow rules below: no data is written,
+ * no existing value changes, the only grant is SELECT to the least-privilege
+ * backup role, and `down` refuses while any V4 data exists.
+ */
+const PRIVILEGE_V4_MIGRATIONS: readonly string[] = [
+  "1787000000000_privilege-v4.ts",
+];
 
 let portalFilenames: string[];
 /** The table-creating family — every portal migration except the widening class. */
@@ -598,6 +608,8 @@ let loaded: LoadedMigration[];
 let widening: LoadedMigration[];
 /** The ledger-reservation class, loaded the same way for its own assertions. */
 let reservation: LoadedMigration[];
+/** The privilege V4 class, loaded the same way for its own assertions. */
+let privilegeV4: LoadedMigration[];
 
 /** Every statement from every portal `up`, across the family. */
 let familyUp: string[];
@@ -613,7 +625,10 @@ beforeAll(async () => {
   // constraint-widening ones. Filtering here rather than inside each assertion
   // means a new widening migration is excluded once, by name, in one place.
   tableFamilyFilenames = portalFilenames.filter(
-    (f) => !CONSTRAINT_WIDENING_MIGRATIONS.includes(f) && !LEDGER_RESERVATION_MIGRATIONS.includes(f),
+    (f) =>
+      !CONSTRAINT_WIDENING_MIGRATIONS.includes(f) &&
+      !LEDGER_RESERVATION_MIGRATIONS.includes(f) &&
+      !PRIVILEGE_V4_MIGRATIONS.includes(f),
   );
 
   // The universe of table names that existed before the portal series. Read as
@@ -686,6 +701,29 @@ beforeAll(async () => {
       hasShorthands: "shorthands" in mod,
     });
   }
+  privilegeV4 = [];
+  for (const filename of portalFilenames.filter((f) => PRIVILEGE_V4_MIGRATIONS.includes(f))) {
+    const url = pathToFileURL(join(migrationsDir, filename)).href;
+    const mod = (await import(/* @vite-ignore */ url)) as {
+      up: (pgm: unknown) => Promise<void>;
+      down: (pgm: unknown) => Promise<void>;
+      shorthands?: unknown;
+    };
+    const upRec = makeRecordingBuilder();
+    await mod.up(upRec.builder);
+    const downRec = makeRecordingBuilder();
+    await mod.down(downRec.builder);
+    privilegeV4.push({
+      filename,
+      version: String(versionOf(filename)),
+      upCalls: upRec.calls,
+      downCalls: downRec.calls,
+      up: executableStatements(upRec.calls),
+      down: executableStatements(downRec.calls),
+      otherMembersUsed: [...upRec.otherMembersUsed, ...downRec.otherMembersUsed],
+      hasShorthands: "shorthands" in mod,
+    });
+  }
   reservation = [];
   for (const filename of portalFilenames.filter((f) => LEDGER_RESERVATION_MIGRATIONS.includes(f))) {
     const url = pathToFileURL(join(migrationsDir, filename)).href;
@@ -736,8 +774,8 @@ describe("discovery — the portal migration surface, found rather than assumed"
     // what stops a migration being excluded from the table family and then never
     // asserted by anything — the failure mode a per-assertion filter would have
     // allowed.
-    expect(loaded.length + widening.length + reservation.length).toBe(portalFilenames.length);
-    for (const migration of [...loaded, ...widening, ...reservation]) {
+    expect(loaded.length + widening.length + reservation.length + privilegeV4.length).toBe(portalFilenames.length);
+    for (const migration of [...loaded, ...widening, ...reservation, ...privilegeV4]) {
       expect(migration.hasShorthands, `${migration.filename} should export shorthands`).toBe(true);
     }
   });
@@ -746,13 +784,14 @@ describe("discovery — the portal migration surface, found rather than assumed"
     const inFamily = new Set(tableFamilyFilenames);
     const inWidening = new Set(CONSTRAINT_WIDENING_MIGRATIONS);
     const inReservation = new Set(LEDGER_RESERVATION_MIGRATIONS);
+    const inPrivilegeV4 = new Set(PRIVILEGE_V4_MIGRATIONS);
     for (const filename of portalFilenames) {
-      const memberships = [inFamily.has(filename), inWidening.has(filename), inReservation.has(filename)].filter(Boolean).length;
+      const memberships = [inFamily.has(filename), inWidening.has(filename), inReservation.has(filename), inPrivilegeV4.has(filename)].filter(Boolean).length;
       expect(memberships, `${filename} belongs to ${memberships} classes, expected exactly 1`).toBe(1);
     }
     // And no declared widening migration is absent from disk — a stale name here
     // would silently shrink the table family's coverage.
-    for (const declared of [...CONSTRAINT_WIDENING_MIGRATIONS, ...LEDGER_RESERVATION_MIGRATIONS]) {
+    for (const declared of [...CONSTRAINT_WIDENING_MIGRATIONS, ...LEDGER_RESERVATION_MIGRATIONS, ...PRIVILEGE_V4_MIGRATIONS]) {
       expect(portalFilenames, `${declared} is declared but not on disk`).toContain(declared);
     }
   });
@@ -1405,6 +1444,51 @@ describe("ledger-reservation migrations — hold points, never move them", () =>
       );
       expect(tablesDropped(m.down)).toEqual([...tablesCreated(m.up)].reverse());
       expect(m.down.filter((s) => /^\s*(INSERT|UPDATE|DELETE|TRUNCATE)\b/i.test(s))).toEqual([]);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Privilege V4 class — its own, narrower rules
+// ---------------------------------------------------------------------------
+describe("privilege V4 migration — additive, value-preserving, backup-covered", () => {
+  const EXPECTED_TABLES = ["v4_orders", "v4_referral_reviews"];
+  it("loads the declared migration (non-vacuity)", () => {
+    expect(privilegeV4.map((m) => m.filename)).toEqual([...PRIVILEGE_V4_MIGRATIONS]);
+    for (const m of privilegeV4) expect(m.up.length, m.filename).toBeGreaterThan(3);
+  });
+  it("creates exactly its two tables, none pre-existing", () => {
+    for (const m of privilegeV4) {
+      expect(tablesCreated(m.up)).toEqual(EXPECTED_TABLES);
+      for (const t of EXPECTED_TABLES) expect(preExistingTables.has(t), t).toBe(false);
+    }
+  });
+  it("alters a pre-existing table only to add the nullable point_lots.rule_version column", () => {
+    for (const m of privilegeV4) {
+      const alters = m.up.filter((s) => /^\s*ALTER\s+TABLE/i.test(s));
+      for (const s of alters) {
+        expect(s).toMatch(/^ALTER\s+TABLE\s+(point_lots\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+rule_version\s+TEXT|v4_orders\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY|v4_referral_reviews\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY)$/i);
+      }
+      expect(alters.some((s) => /point_lots\s+ADD\s+COLUMN/i.test(s))).toBe(true);
+      expect(alters.some((s) => /DEFAULT|NOT\s+NULL/i.test(s) && /point_lots/i.test(s))).toBe(false);
+    }
+  });
+  it("never writes data; the only grant is SELECT to the backup role", () => {
+    for (const m of privilegeV4) {
+      for (const s of m.up) {
+        expect(s, "no data writes").not.toMatch(/^\s*(INSERT|UPDATE|DELETE|TRUNCATE|COPY)\b/i);
+        expect(s, "no DROP in up").not.toMatch(/^\s*DROP\b/i);
+      }
+      const grants = m.up.join(" ").match(/GRANT\s+[^;']*/gi) ?? [];
+      for (const g of grants) expect(g).toMatch(/^GRANT\s+SELECT\s+ON\s+v4_orders,\s*v4_referral_reviews\s+TO\s+athoor_backup/i);
+      expect(m.up.some((s) => /^REVOKE\s+ALL\s+ON\s+v4_orders,\s*v4_referral_reviews\s+FROM\s+PUBLIC$/i.test(s))).toBe(true);
+    }
+  });
+  it("down refuses while any V4 data exists, then removes exactly what up added", () => {
+    for (const m of privilegeV4) {
+      expect(m.down[0], "first down statement is the refusal guard").toMatch(/^DO \$\$ BEGIN IF EXISTS \(SELECT 1 FROM v4_orders\)/i);
+      expect(tablesDropped(m.down)).toEqual([...tablesCreated(m.up)].reverse());
+      expect(m.down.some((s) => /^ALTER\s+TABLE\s+point_lots\s+DROP\s+COLUMN\s+rule_version$/i.test(s))).toBe(true);
     }
   });
 });

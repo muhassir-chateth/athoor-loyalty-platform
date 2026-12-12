@@ -26,6 +26,7 @@
  *
  * Disabled unless DELIVERY_PRIVILEGE_ENABLED=true.
  */
+import { isV4Active } from "./ruleVersion.js";
 import { createHash } from "node:crypto";
 
 export const DELIVERY_PRIVILEGE_JOB = "deliveryPrivilege";
@@ -247,11 +248,23 @@ export interface DeliveryPrivilegeDeps {
   now?: () => Date;
 }
 
-const ORDER_CUSTOMER_SQL = `
+const LEGACY_ORDER_CUSTOMER_SQL = `
   SELECT c.shopify_customer_id::text AS id FROM ledger_entries l
     JOIN customers c ON c.id = l.customer_id
    WHERE l.order_reference = $1 AND l.entry_type = 'earn_order'
    ORDER BY l.created_at ASC LIMIT 1`;
+// V4 orders hold their earning pending until maturity, so they are resolved from
+// v4_orders as well. Used only when the V4 rule version (and its migration) is active.
+const V4_ORDER_CUSTOMER_SQL = `
+  SELECT id FROM (
+    SELECT c.shopify_customer_id::text AS id, l.created_at AS at FROM ledger_entries l
+      JOIN customers c ON c.id = l.customer_id
+     WHERE l.order_reference = $1 AND l.entry_type = 'earn_order'
+    UNION ALL
+    SELECT c.shopify_customer_id::text, o.created_at FROM v4_orders o
+      JOIN customers c ON c.id = o.customer_id
+     WHERE o.shopify_order_id = $1
+  ) x ORDER BY at ASC LIMIT 1`;
 
 /** Processes one event idempotently: read → decide → side effects → write. */
 export async function processDeliveryPrivilegeJob(input: DeliveryPrivilegeJob, deps: DeliveryPrivilegeDeps): Promise<Decision> {
@@ -259,7 +272,7 @@ export async function processDeliveryPrivilegeJob(input: DeliveryPrivilegeJob, d
   let job = input;
   if (!job.shopifyCustomerId) {
     if (!deps.db || !/^\d+$/.test(job.orderId)) return NOTHING;
-    const r = await deps.db.query<{ id: string }>(ORDER_CUSTOMER_SQL, [job.orderId]);
+    const r = await deps.db.query<{ id: string }>(isV4Active() ? V4_ORDER_CUSTOMER_SQL : LEGACY_ORDER_CUSTOMER_SQL, [job.orderId]);
     const id = r.rows[0]?.id;
     if (!id) return NOTHING; // an order with no earning cannot have unlocked a privilege
     job = { ...job, shopifyCustomerId: id };

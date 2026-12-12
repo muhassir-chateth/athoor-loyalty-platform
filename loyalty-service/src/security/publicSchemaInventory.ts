@@ -68,6 +68,23 @@ export interface PublicRelation {
 }
 
 export const PUBLIC_SCHEMA_INVENTORY: readonly PublicRelation[] = [
+  // -- THE ATHOOR PRIVILEGE V4.0 ---------------------------------------------
+  {
+    name: "v4_orders",
+    kind: "table",
+    createdBy: "1787000000000_privilege-v4.ts",
+    data: "customer_scoped",
+    apiAccess: "none",
+    note: "Per-order V4 earning inputs, pending/matured state and refund settlement targets.",
+  },
+  {
+    name: "v4_referral_reviews",
+    kind: "table",
+    createdBy: "1787000000000_privilege-v4.ts",
+    data: "customer_scoped",
+    apiAccess: "none",
+    note: "One referral decision per referred member (credited, manual review or ineligible).",
+  },
   // -- ledger core -----------------------------------------------------------
   {
     name: "manual_reward_reservations",

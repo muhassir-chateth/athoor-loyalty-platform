@@ -1,4 +1,5 @@
 import { DEFAULT_CHANNEL, isGrantableOnChannel } from "../channel/channel.js";
+import { legacyPool } from "../privilege/ruleVersion.js";
 import { consumeLotsFifo } from "../ledger/balance.js";
 import type { LedgerRepository, Queryable } from "../ledger/repository.js";
 import { getRewardOrThrow } from "../rewards/catalog.js";
@@ -131,7 +132,7 @@ export async function saveManualReservation(
     [draftId, customerId, reward.id, reward.cost, amount,
       draft.tags?.includes(expectedTag) ? expectedTag : null],
   );
-  const consumed = await consumeLotsFifo(customerId, reward.cost, tx);
+  const consumed = await consumeLotsFifo(customerId, reward.cost, tx, undefined, legacyPool());
   for (const lot of consumed.allocations) {
     await tx.query(
       "INSERT INTO manual_reward_reservation_lots (draft_id, lot_id, points) VALUES ($1, $2, $3)",

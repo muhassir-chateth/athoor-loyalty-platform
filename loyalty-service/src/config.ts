@@ -104,6 +104,9 @@ const EnvSchema = z.object({
   REWARD_DRAFT_CANCELLATION_ENABLED: boolish.default(false),
   // THE ATHOOR PRIVILEGE: introductory delivery privilege (default OFF).
   DELIVERY_PRIVILEGE_ENABLED: boolish.default(false),
+  // THE ATHOOR PRIVILEGE commercial rule set: "legacy" (default, production today)
+  // or "GB-privilege-4.0". Anything else refuses to boot.
+  PRIVILEGE_RULE_VERSION: z.enum(["legacy", "GB-privilege-4.0"]).default("legacy"),
   // Launch decision: account details are edited in Shopify's native customer account.
   // Portal writes to identity, consent and addresses stay refused unless this is true.
   PORTAL_ACCOUNT_EDITING_ENABLED: boolish.default(false),
@@ -123,6 +126,7 @@ export type Env = z.infer<typeof EnvSchema>;
 export interface AppConfig {
   rewardDraftCancellationEnabled?: boolean;
   deliveryPrivilegeEnabled?: boolean;
+  privilegeRuleVersion?: "legacy" | "GB-privilege-4.0";
   portalAccountEditingEnabled?: boolean;
   env: Env["NODE_ENV"];
   port: number;
@@ -195,6 +199,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     env: env.NODE_ENV,
     rewardDraftCancellationEnabled: env.REWARD_DRAFT_CANCELLATION_ENABLED,
     deliveryPrivilegeEnabled: env.DELIVERY_PRIVILEGE_ENABLED,
+    privilegeRuleVersion: env.PRIVILEGE_RULE_VERSION,
     portalAccountEditingEnabled: env.PORTAL_ACCOUNT_EDITING_ENABLED,
     port: env.PORT,
     logLevel: env.LOG_LEVEL,

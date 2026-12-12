@@ -65,6 +65,8 @@ import {
   type DeliveryPrivilegeEnqueuer,
 } from "./privilege/deliveryPrivilege.js";
 import type { WebhookEventOutcomeRecorder } from "./webhooks/eventStore.js";
+import { isV4Active } from "./privilege/ruleVersion.js";
+import { settleV4Cancellation, settleV4Refund, type RefundPayloadLike } from "./privilege/v4Earning.js";
 import { handleComplianceJob, isComplianceTopic, type ComplianceDeps } from "./privacy/complianceWebhooks.js";
 
 /**
@@ -259,9 +261,17 @@ export async function dispatchWebhookJob(
       return;
     }
     case REFUNDS_CREATE_TOPIC: {
-      const outcome = await handleRefundJob(job, deps);
-      if (outcome && outcome.status === "clawed_back") {
-        await enqueueCacheRefresh(deps, outcome.customerId);
+      // V4 orders settle through the V4 calculator; legacy orders keep the legacy clawback.
+      const v4Refund = isV4Active()
+        ? await deps.transactor.transaction((tx) => settleV4Refund(deps.repo, tx, (job.payload ?? {}) as RefundPayloadLike))
+        : null;
+      if (v4Refund) {
+        await enqueueCacheRefresh(deps, v4Refund.customerId);
+      } else {
+        const outcome = await handleRefundJob(job, deps);
+        if (outcome && outcome.status === "clawed_back") {
+          await enqueueCacheRefresh(deps, outcome.customerId);
+        }
       }
       if (deps.deliveryPrivilege) {
         const p = (job.payload ?? {}) as { id?: unknown; order_id?: unknown };
@@ -277,9 +287,16 @@ export async function dispatchWebhookJob(
       return;
     }
     case ORDERS_CANCELLED_TOPIC: {
-      const outcome = await handleOrderCancelledJob(job, deps);
-      if (outcome && outcome.status === "clawed_back") {
-        await enqueueCacheRefresh(deps, outcome.customerId);
+      const v4Cancel = isV4Active()
+        ? await deps.transactor.transaction((tx) => settleV4Cancellation(deps.repo, tx, (job.payload as { id?: unknown } | null)?.id))
+        : null;
+      if (v4Cancel) {
+        await enqueueCacheRefresh(deps, v4Cancel.customerId);
+      } else {
+        const outcome = await handleOrderCancelledJob(job, deps);
+        if (outcome && outcome.status === "clawed_back") {
+          await enqueueCacheRefresh(deps, outcome.customerId);
+        }
       }
       if (deps.deliveryPrivilege) {
         const ev = cancelledEvent(job.payload);

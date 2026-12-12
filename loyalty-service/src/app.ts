@@ -277,6 +277,8 @@ export interface AppDependencies {
    * is unchanged. Forwarded into the `/v1` router.
    */
   redeemDeps?: RedeemDeps;
+  /** THE ATHOOR PRIVILEGE V4.0 member routes (present only when the V4 rule version is active). */
+  privilegeV4?: import("./routes/privilege.js").PrivilegeRouteDeps;
   /**
    * Supplies the Fragrance_Profile data for `GET /v1/profile` and
    * `GET /v1/profile/journey` (task 14.5): purchased fragrances from paid
@@ -668,6 +670,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     privacyDeps: deps.privacyDeps,
     productTaxonomy: deps.productTaxonomy,
     redeemDeps: deps.redeemDeps,
+    privilegeV4: deps.privilegeV4,
     fragranceProfileDataSource: deps.fragranceProfileDataSource,
     portalVisitRecorder: deps.portalVisitRecorder,
     preferenceStore: deps.preferenceStore,
