@@ -85,6 +85,14 @@ export const PUBLIC_SCHEMA_INVENTORY: readonly PublicRelation[] = [
     apiAccess: "none",
     note: "One referral decision per referred member (credited, manual review or ineligible).",
   },
+  {
+    name: "v4_legacy_expiry_freeze",
+    kind: "table",
+    createdBy: "1787000000000_privilege-v4.ts",
+    data: "customer_scoped",
+    apiAccess: "none",
+    note: "Original expiry of each legacy lot frozen at the V4 switch (owner decision D-5).",
+  },
   // -- ledger core -----------------------------------------------------------
   {
     name: "manual_reward_reservations",

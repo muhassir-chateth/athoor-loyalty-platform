@@ -259,7 +259,7 @@ export async function runV4Maturity(deps: MaturityDeps, limit = 200): Promise<Ma
       if (ev.cancelled || !ev.deliveredAt) continue; // no verified delivery: stays pending
       deliveredAt = ev.deliveredAt;
       await deps.transactor.transaction((tx) => tx.query(
-        `UPDATE v4_orders SET delivered_at = $2, matures_at = $3, updated_at = now()
+        `UPDATE v4_orders SET delivered_at = $2, matures_at = $3, delivery_source = 'shopify', updated_at = now()
           WHERE shopify_order_id = $1 AND status = 'pending' AND delivered_at IS NULL`,
         [p.shopify_order_id, deliveredAt, new Date(deliveredAt!.getTime() + V4_RETURN_WINDOW_DAYS * DAY_MS)]));
       result.delivered += 1;
@@ -292,6 +292,10 @@ async function decideReferral(repo: LedgerRepository, tx: Queryable, row: V4Orde
   const ref = await tx.query<{ referred_by: string | null }>(`SELECT referred_by FROM customers WHERE id = $1`, [row.customer_id]);
   const referrerId = ref.rows[0]?.referred_by;
   if (!referrerId) return null;
+  // A legacy-recorded referral is settled under its original terms at payment (D-4).
+  const kind = await tx.query<{ signup_rewarded: boolean }>(
+    `SELECT signup_rewarded FROM referrals WHERE referred_id = $1 ORDER BY created_at ASC, id ASC LIMIT 1`, [row.customer_id]);
+  if (kind.rows[0]?.signup_rewarded === true) return null;
   const previously = await tx.query(`SELECT 1 FROM v4_referral_reviews WHERE referred_customer_id = $1`, [row.customer_id]);
   if ((previously.rowCount ?? previously.rows.length) > 0) return null;
   const month = londonMonth(now);
@@ -335,4 +339,27 @@ export async function v4Summary(db: Queryable, customerId: string, asOf: Date = 
     [customerId, V4_RULES, asOf]);
   const row = r.rows[0];
   return { ruleVersion: V4_RULES, availableNewPoints: Number(row?.v4 ?? 0), pendingPoints: Number(row?.pending ?? 0), legacyPoints: Number(row?.legacy ?? 0) };
+}
+
+/**
+ * Authorised manual delivery confirmation (owner decision D-10). Used only when
+ * neither the carrier nor Shopify reports delivery. Never assumes delivery from
+ * dispatch time. Points still mature only after the 30-day return window.
+ */
+export async function confirmV4DeliveryManually(
+  db: Queryable, shopifyOrderId: string, deliveredAt: Date, confirmedBy: string, now: Date = new Date(),
+): Promise<"confirmed" | "not_found" | "already_delivered" | "invalid_date"> {
+  if (!/^\d{1,20}$/.test(shopifyOrderId)) return "not_found";
+  if (Number.isNaN(deliveredAt.getTime()) || deliveredAt.getTime() > now.getTime()) return "invalid_date";
+  const r = await db.query<{ status: string; delivered_at: Date | null; paid_at: Date }>(
+    `SELECT status, delivered_at, paid_at FROM v4_orders WHERE shopify_order_id = $1`, [shopifyOrderId]);
+  const row = r.rows[0];
+  if (!row || row.status === "void") return "not_found";
+  if (row.delivered_at) return "already_delivered";
+  if (deliveredAt.getTime() < new Date(row.paid_at).getTime()) return "invalid_date";
+  const u = await db.query(
+    `UPDATE v4_orders SET delivered_at = $2, matures_at = $3, delivery_source = 'manual', delivery_confirmed_by = $4, updated_at = now()
+      WHERE shopify_order_id = $1 AND status = 'pending' AND delivered_at IS NULL RETURNING 1`,
+    [shopifyOrderId, deliveredAt, new Date(deliveredAt.getTime() + V4_RETURN_WINDOW_DAYS * DAY_MS), confirmedBy.slice(0, 120)]);
+  return (u.rowCount ?? u.rows.length) > 0 ? "confirmed" : "already_delivered";
 }

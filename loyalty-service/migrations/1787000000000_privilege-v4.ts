@@ -13,6 +13,12 @@ import type { MigrationBuilder } from "node-pg-migrate";
  *   delivery and the 30-day return window after delivery has passed (V4 §10).
  * - `v4_referral_reviews`: one decision per referred friend (V4 §8).
  *
+ * - `v4_legacy_expiry_freeze`: the original expiry of every legacy lot frozen at
+ *   the V4 switch (D-5), recorded by scripts/v4/freeze-legacy-expiry.sql so the
+ *   freeze is auditable and reversible.
+ * - `v4_orders.delivery_source`: 'shopify' (carrier/Shopify delivery event) or
+ *   'manual' (authorised admin confirmation, D-10), with who confirmed it.
+ *
  * Existing rows are not touched. No balance, lot or ledger value changes.
  * RLS is enabled with no API access (same pattern as every recent table), and the
  * least-privilege backup role, when present, gets the SELECT policy it needs so
@@ -46,6 +52,8 @@ export function up(pgm: MigrationBuilder): void {
       delivered_at         TIMESTAMPTZ,
       matures_at           TIMESTAMPTZ,
       returned_or_disputed BOOLEAN NOT NULL DEFAULT false,
+      delivery_source      TEXT CHECK (delivery_source IN ('shopify', 'manual')),
+      delivery_confirmed_by TEXT,
       created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
     );
@@ -64,20 +72,28 @@ export function up(pgm: MigrationBuilder): void {
     );
     CREATE INDEX v4_referral_reviews_referrer_idx ON v4_referral_reviews (referrer_id, decided_at);
 
+    CREATE TABLE v4_legacy_expiry_freeze (
+      lot_id              UUID PRIMARY KEY REFERENCES point_lots(id) ON DELETE CASCADE,
+      original_expires_at TIMESTAMPTZ NOT NULL,
+      frozen_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
     ALTER TABLE v4_orders ENABLE ROW LEVEL SECURITY;
     ALTER TABLE v4_referral_reviews ENABLE ROW LEVEL SECURITY;
-    REVOKE ALL ON v4_orders, v4_referral_reviews FROM PUBLIC;
+    ALTER TABLE v4_legacy_expiry_freeze ENABLE ROW LEVEL SECURITY;
+    REVOKE ALL ON v4_orders, v4_referral_reviews, v4_legacy_expiry_freeze FROM PUBLIC;
     DO $$
     DECLARE api_role TEXT;
     BEGIN
       FOR api_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')
       LOOP
-        EXECUTE format('REVOKE ALL ON v4_orders, v4_referral_reviews FROM %I', api_role);
+        EXECUTE format('REVOKE ALL ON v4_orders, v4_referral_reviews, v4_legacy_expiry_freeze FROM %I', api_role);
       END LOOP;
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'athoor_backup') THEN
-        EXECUTE 'GRANT SELECT ON v4_orders, v4_referral_reviews TO athoor_backup';
+        EXECUTE 'GRANT SELECT ON v4_orders, v4_referral_reviews, v4_legacy_expiry_freeze TO athoor_backup';
         EXECUTE 'CREATE POLICY athoor_backup_select ON v4_orders FOR SELECT TO athoor_backup USING (true)';
         EXECUTE 'CREATE POLICY athoor_backup_select ON v4_referral_reviews FOR SELECT TO athoor_backup USING (true)';
+        EXECUTE 'CREATE POLICY athoor_backup_select ON v4_legacy_expiry_freeze FOR SELECT TO athoor_backup USING (true)';
       END IF;
     END $$;
   `);
@@ -88,10 +104,12 @@ export function down(pgm: MigrationBuilder): void {
     DO $$
     BEGIN
       IF EXISTS (SELECT 1 FROM v4_orders) OR EXISTS (SELECT 1 FROM v4_referral_reviews)
-         OR EXISTS (SELECT 1 FROM point_lots WHERE rule_version IS NOT NULL) THEN
+         OR EXISTS (SELECT 1 FROM point_lots WHERE rule_version IS NOT NULL)
+         OR EXISTS (SELECT 1 FROM v4_legacy_expiry_freeze) THEN
         RAISE EXCEPTION 'Cannot remove recorded V4 privilege data';
       END IF;
     END $$;
+    DROP TABLE v4_legacy_expiry_freeze;
     DROP TABLE v4_referral_reviews;
     DROP TABLE v4_orders;
     ALTER TABLE point_lots DROP COLUMN rule_version;

@@ -494,11 +494,18 @@ export async function awardReferralFirstPurchase(
     throw new InvalidReferralInputError("awardReferralFirstPurchase requires a referred customer id.");
   }
 
-  // V4.0 (§8): the referrer is credited 50 points when the friend's first order
-  // is paid, delivered and kept past the return window — decided at maturity in
-  // privilege/v4Earning.ts, not on payment. The legacy +250 ends for new orders.
+  // V4.0 (§8): referrals recorded under V4 are credited 50 points at maturity
+  // (privilege/v4Earning.ts). A referral recorded under the legacy programme
+  // (signup_rewarded = true) is an existing commitment and keeps its original
+  // +250 first-purchase reward, once (owner decision D-4).
   if (isV4Active()) {
-    return { status: "no_referral", referredCustomerId };
+    const legacy = await executor.query<{ signup_rewarded: boolean }>(
+      `SELECT signup_rewarded FROM referrals WHERE referred_id = $1 ORDER BY created_at ASC, id ASC LIMIT 1`,
+      [referredCustomerId],
+    );
+    if (legacy.rows[0]?.signup_rewarded !== true) {
+      return { status: "no_referral", referredCustomerId };
+    }
   }
 
   // (1) Is this friend a referred customer? `ORDER BY` is load-bearing (task 40):

@@ -1452,7 +1452,7 @@ describe("ledger-reservation migrations — hold points, never move them", () =>
 // Privilege V4 class — its own, narrower rules
 // ---------------------------------------------------------------------------
 describe("privilege V4 migration — additive, value-preserving, backup-covered", () => {
-  const EXPECTED_TABLES = ["v4_orders", "v4_referral_reviews"];
+  const EXPECTED_TABLES = ["v4_orders", "v4_referral_reviews", "v4_legacy_expiry_freeze"];
   it("loads the declared migration (non-vacuity)", () => {
     expect(privilegeV4.map((m) => m.filename)).toEqual([...PRIVILEGE_V4_MIGRATIONS]);
     for (const m of privilegeV4) expect(m.up.length, m.filename).toBeGreaterThan(3);
@@ -1467,7 +1467,7 @@ describe("privilege V4 migration — additive, value-preserving, backup-covered"
     for (const m of privilegeV4) {
       const alters = m.up.filter((s) => /^\s*ALTER\s+TABLE/i.test(s));
       for (const s of alters) {
-        expect(s).toMatch(/^ALTER\s+TABLE\s+(point_lots\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+rule_version\s+TEXT|v4_orders\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY|v4_referral_reviews\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY)$/i);
+        expect(s).toMatch(/^ALTER\s+TABLE\s+(point_lots\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+rule_version\s+TEXT|v4_orders\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY|v4_referral_reviews\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY|v4_legacy_expiry_freeze\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY)$/i);
       }
       expect(alters.some((s) => /point_lots\s+ADD\s+COLUMN/i.test(s))).toBe(true);
       expect(alters.some((s) => /DEFAULT|NOT\s+NULL/i.test(s) && /point_lots/i.test(s))).toBe(false);
@@ -1480,8 +1480,8 @@ describe("privilege V4 migration — additive, value-preserving, backup-covered"
         expect(s, "no DROP in up").not.toMatch(/^\s*DROP\b/i);
       }
       const grants = m.up.join(" ").match(/GRANT\s+[^;']*/gi) ?? [];
-      for (const g of grants) expect(g).toMatch(/^GRANT\s+SELECT\s+ON\s+v4_orders,\s*v4_referral_reviews\s+TO\s+athoor_backup/i);
-      expect(m.up.some((s) => /^REVOKE\s+ALL\s+ON\s+v4_orders,\s*v4_referral_reviews\s+FROM\s+PUBLIC$/i.test(s))).toBe(true);
+      for (const g of grants) expect(g).toMatch(/^GRANT\s+SELECT\s+ON\s+v4_orders,\s*v4_referral_reviews,\s*v4_legacy_expiry_freeze\s+TO\s+athoor_backup/i);
+      expect(m.up.some((s) => /^REVOKE\s+ALL\s+ON\s+v4_orders,\s*v4_referral_reviews,\s*v4_legacy_expiry_freeze\s+FROM\s+PUBLIC$/i.test(s))).toBe(true);
     }
   });
   it("down refuses while any V4 data exists, then removes exactly what up added", () => {

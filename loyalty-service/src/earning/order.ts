@@ -649,8 +649,9 @@ export async function handleOrdersPaidJob(
     // (`no_earning`) is not a qualifying purchase event. The referral module
     // itself enforces "exactly once" via `referrals.purchase_rewarded` and
     // declines when `isFirstPaidPurchase` is false.
-    // Under V4 the referral is decided at maturity (privilege/v4Earning.ts).
-    if (deps.advanceReferralStage && outcome.status === "earned" && !v4) {
+    // Legacy referral commitments still advance here (+250, once); V4 referrals
+    // are decided at maturity in privilege/v4Earning.ts (D-4).
+    if (deps.advanceReferralStage && outcome.status === "earned") {
       const referralAward = await deps.advanceReferralStage(
         {
           referredCustomerId: outcome.customerId,

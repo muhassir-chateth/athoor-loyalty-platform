@@ -279,6 +279,8 @@ export interface AppDependencies {
   redeemDeps?: RedeemDeps;
   /** THE ATHOOR PRIVILEGE V4.0 member routes (present only when the V4 rule version is active). */
   privilegeV4?: import("./routes/privilege.js").PrivilegeRouteDeps;
+  /** V4 manual delivery confirmation for the admin surface (D-10). */
+  v4ConfirmDelivery?: (shopifyOrderId: string, deliveredAt: Date, confirmedBy: string) => Promise<"confirmed" | "not_found" | "already_delivered" | "invalid_date">;
   /**
    * Supplies the Fragrance_Profile data for `GET /v1/profile` and
    * `GET /v1/profile/journey` (task 14.5): purchased fragrances from paid
@@ -710,6 +712,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
   // task 17.2, all behind injectable sources/services defaulting to in-memory.
   app.register(adminRoutes, {
     guardedMarkdown: deps.guardedMarkdown,
+    v4ConfirmDelivery: deps.v4ConfirmDelivery,
     prefix: "/v1/admin",
     adminAuthenticator: deps.adminAuthenticator,
     adjustmentService: deps.adminAdjustmentService,

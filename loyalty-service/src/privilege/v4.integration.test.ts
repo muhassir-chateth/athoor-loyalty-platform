@@ -9,7 +9,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import pg from "pg";
 import { LedgerRepository, type Queryable } from "../ledger/repository.js";
 import { dispatchWebhookJob } from "../worker.js";
-import { runV4Maturity, type DeliveryEvidence } from "./v4Earning.js";
+import { confirmV4DeliveryManually, runV4Maturity, type DeliveryEvidence } from "./v4Earning.js";
+import { readFileSync } from "node:fs";
 import { redeemV4, type V4DiscountGateway } from "./v4Redemption.js";
 import { ensureCustomerEnrollment } from "../enrollment/ensureCustomerEnrollment.js";
 import { privilegePosition } from "../routes/privilege.js";
@@ -206,5 +207,50 @@ d("THE ATHOOR PRIVILEGE V4.0 — live lifecycle on Postgres", () => {
     await dispatchWebhookJob({ webhookId: `c${order}`, topic: "orders/cancelled", shopDomain: "t", payload: { id: order } }, deps());
     expect(await target(order)).toEqual({ target_points: 0, status: "void" });
     expect(Number((await q<{ s: string }>("SELECT lifetime_spend_gbp::text s FROM customers WHERE shopify_customer_id=$1", [c]))[0]!.s)).toBe(0);
+  });
+  it("D-4: a legacy-recorded referral keeps its +250 at payment; no V4 50 is added", async () => {
+    const referrer = ++seq; await paid(referrer, [line("MAL-OLM-50ML", "45.00")]);
+    const rid = await local(referrer);
+    const friend = ++seq;
+    await transactor.transaction((tx) => ensureCustomerEnrollment({ repo }, { shopifyCustomerId: friend, trigger: "webhook_customers_create" }, tx));
+    const fid = await local(friend);
+    await q("UPDATE customers SET referred_by = $2 WHERE id = $1", [fid, rid]);
+    await q("INSERT INTO referrals (referrer_id, referred_id, signup_rewarded, purchase_rewarded) VALUES ($1, $2, true, false)", [rid, fid]);
+    const repoDeps = { repo, transactor, advanceReferralStage: async (args: { referredCustomerId: string; isFirstPaidPurchase: boolean; sourceEventId: string | null }, tx: Queryable) => {
+      const { awardReferralFirstPurchase } = await import("../referral/referral.js");
+      const o = await awardReferralFirstPurchase(repo, args, tx); return o.status === "rewarded" ? { referrerId: o.referrerId } : null; } };
+    const id = ++seq;
+    await dispatchWebhookJob({ webhookId: `w${id}`, topic: "orders/paid", shopDomain: "t", payload: { id, customer: { id: friend }, currency: "GBP", current_subtotal_price: "50.00", line_items: [line("MAL-IDE-50ML", "50.00")], discount_applications: [] } }, repoDeps as never);
+    const r = await q<{ points: string }>("SELECT points::text FROM ledger_entries WHERE customer_id=$1 AND entry_type='earn_referral'", [rid]);
+    expect(r.map((x) => Number(x.points))).toEqual([250]);
+    await q("UPDATE v4_orders SET delivered_at = now() - interval '31 days' WHERE shopify_order_id = $1", [id]);
+    await runV4Maturity({ repo, transactor, delivery: delivered(31) });
+    expect(await q("SELECT 1 FROM v4_referral_reviews WHERE referred_customer_id=$1", [fid])).toHaveLength(0);
+  });
+
+  it("D-10: manual delivery confirmation sets the source and still waits 30 days; rejects future dates", async () => {
+    const c = ++seq; const order = await paid(c, [line("MAL-IDE-50ML", "50.00")]);
+    expect(await confirmV4DeliveryManually(pool, String(order), new Date(Date.now() + 864e5), "admin: test")).toBe("invalid_date");
+    expect(await confirmV4DeliveryManually(pool, String(order), new Date(Date.now() - 2 * 864e5), "admin: signed delivery note")).toBe("confirmed");
+    expect(await confirmV4DeliveryManually(pool, String(order), new Date(Date.now() - 864e5), "admin: again")).toBe("already_delivered");
+    const row = (await q<{ delivery_source: string; delivery_confirmed_by: string }>("SELECT delivery_source, delivery_confirmed_by FROM v4_orders WHERE shopify_order_id=$1", [order]))[0]!;
+    expect(row).toEqual({ delivery_source: "manual", delivery_confirmed_by: "admin: signed delivery note" });
+    await runV4Maturity({ repo, transactor, delivery: delivered(null) });
+    expect((await target(order)).status).toBe("pending");
+  });
+
+  it("D-5: the freeze script keeps valid legacy points forever, moves no point, and leaves expired lots expired", async () => {
+    const c = ++seq; await paid(c, [line("MAL-OLM-50ML", "45.00")]); const id = await local(c);
+    const e1 = await repo.append({ customerId: id, entryType: "adjust", points: 40, reason: "legacy_valid" }, pool);
+    const e2 = await repo.append({ customerId: id, entryType: "adjust", points: 30, reason: "legacy_expired" }, pool);
+    await q("INSERT INTO point_lots (customer_id, ledger_entry_id, original_points, remaining_points, expires_at) VALUES ($1,$2,40,40, now() + interval '20 days'), ($1,$3,30,30, now() - interval '2 days')", [id, e1.id, e2.id]);
+    const before = (await q<{ s: string }>("SELECT sum(remaining_points)::text s FROM point_lots"))[0]!.s;
+    await pool.query(readFileSync(new globalThis.URL("../../scripts/v4/freeze-legacy-expiry.sql", import.meta.url), "utf8"));
+    await pool.query(readFileSync(new globalThis.URL("../../scripts/v4/freeze-legacy-expiry.sql", import.meta.url), "utf8"));
+    const lots = await q<{ original_points: string; expires_at: Date | null }>("SELECT original_points::text, expires_at FROM point_lots WHERE customer_id=$1 AND rule_version IS NULL ORDER BY original_points", [id]);
+    expect(lots[0]!.expires_at).not.toBeNull(); // 30: already expired, not reinstated
+    expect(lots[1]!.expires_at).toBeNull();     // 40: frozen
+    expect((await q<{ s: string }>("SELECT sum(remaining_points)::text s FROM point_lots"))[0]!.s).toBe(before);
+    expect((await q("SELECT 1 FROM v4_legacy_expiry_freeze f JOIN point_lots p ON p.id=f.lot_id WHERE p.customer_id=$1", [id]))).toHaveLength(1);
   });
 });

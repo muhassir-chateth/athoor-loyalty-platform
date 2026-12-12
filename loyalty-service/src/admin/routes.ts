@@ -83,6 +83,8 @@ import {
 } from "./benefitRequests.js";
 
 export interface AdminRouterOptions {
+  /** V4 manual delivery confirmation (D-10); route registered only when supplied. */
+  v4ConfirmDelivery?: (shopifyOrderId: string, deliveredAt: Date, confirmedBy: string) => Promise<"confirmed" | "not_found" | "already_delivered" | "invalid_date">;
   /**
    * Verifies admin bearer tokens (Req 10.1). Defaults inside
    * {@link registerAdminAuth} to a fail-closed verifier, so the admin surface
@@ -224,6 +226,24 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
     });
   }
 
+  // POST /v1/admin/v4/orders/:orderId/delivered — authorised manual delivery
+  // confirmation for THE ATHOOR PRIVILEGE V4.0 (owner decision D-10).
+  const confirmDelivery = opts.v4ConfirmDelivery;
+  if (confirmDelivery) {
+    const body = z.object({ deliveredAt: z.string().datetime({ offset: true }), note: z.string().min(3).max(300) }).strict();
+    app.post("/v4/orders/:orderId/delivered", async (req, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const admin = req.adminCtx as AdminCtx;
+      const parsed = body.safeParse(req.body);
+      const orderId = String((req.params as { orderId?: string }).orderId ?? "");
+      if (!parsed.success) return sendValidationError(reply, parsed.error);
+      const by = `${admin.adminUserId}: ${parsed.data.note}`;
+      const result = await confirmDelivery(orderId, new Date(parsed.data.deliveredAt), by);
+      req.log.info({ orderId, result }, "V4 manual delivery confirmation");
+      const status = result === "confirmed" ? 200 : result === "not_found" ? 404 : result === "invalid_date" ? 400 : 409;
+      return reply.code(status).send({ result });
+    });
+  }
   const service = opts.adjustmentService ?? new InMemoryAdminAdjustmentService();
   const customerLedgerSource =
     opts.customerLedgerSource ?? new InMemoryAdminCustomerLedgerSource();

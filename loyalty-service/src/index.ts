@@ -40,7 +40,7 @@ import { registerWebhookProcessingWorker, type Transactor } from "./worker.js";
 import { DueWorkScheduler, startDueWorkTicker } from "./scheduling/dueWorkScheduler.js";
 import { PgDueWorkStatusSource } from "./scheduling/dueWork.js";
 import { PgLatestBackupSource } from "./reliability/backupRuns.js";
-import { registerExpiryScan } from "./expiry/scheduler.js";
+import { EXPIRY_SCAN_JOB, registerExpiryScan } from "./expiry/scheduler.js";
 import { registerRetentionPurgeJob } from "./privacy/retentionPurge.js";
 import {
   PgBossPreExpiryNotifier,
@@ -75,7 +75,7 @@ import { PgWishlistWriteStore } from "./routes/wishlist.js";
 import { PgPortalRedemptionSource } from "./routes/redemptions.js";
 import { ShopifyGraphqlTransport } from "./shopify/graphqlClient.js";
 import { isV4Active } from "./privilege/ruleVersion.js";
-import { runV4Maturity } from "./privilege/v4Earning.js";
+import { confirmV4DeliveryManually, runV4Maturity } from "./privilege/v4Earning.js";
 import { shopifyDeliveryEvidence, V4_MATURITY_CRON, V4_MATURITY_JOB } from "./privilege/v4Delivery.js";
 import { shopifyV4Gateway } from "./privilege/v4Redemption.js";
 import { PgFragranceProfileDataSource } from "./profile/fragranceProfile.js";
@@ -483,6 +483,9 @@ async function main(): Promise<void> {
     // code enqueuer (the queue was created above).
     // THE ATHOOR PRIVILEGE V4.0 member routes — only when the V4 rule version is
     // active and Admin access exists (codes are minted in Shopify).
+    v4ConfirmDelivery: isV4Active()
+      ? (orderId: string, deliveredAt: Date, by: string) => confirmV4DeliveryManually(pool, orderId, deliveredAt, by)
+      : undefined,
     privilegeV4: isV4Active() && adminToken
       ? {
           db: pool,
@@ -869,10 +872,18 @@ async function main(): Promise<void> {
   // publishing to or consuming from it.
   await boss.createQueue(PRE_EXPIRY_NOTIFY_JOB);
   await registerPreExpiryEmailWorker(boss, { provider: new LoggingEmailProvider() });
-  await registerExpiryScan(scheduler, {
-    expiry: { repo: ledgerRepo, transactor },
-    preExpiry: { transactor, notifier: new PgBossPreExpiryNotifier(boss) },
-  });
+  // D-5: under V4 new points never expire and legacy points are frozen at the
+  // switch (scripts/v4/freeze-legacy-expiry.sql), so the expiry scan is not run.
+  if (isV4Active()) {
+    await scheduler.schedule(EXPIRY_SCAN_JOB, "0 2 * * *", async () => {
+      app.log.info("expiry scan skipped: THE ATHOOR PRIVILEGE V4.0 — points do not expire (D-5)");
+    });
+  } else {
+    await registerExpiryScan(scheduler, {
+      expiry: { repo: ledgerRepo, transactor },
+      preExpiry: { transactor, notifier: new PgBossPreExpiryNotifier(boss) },
+    });
+  }
 
   // (B2) THE ATHOOR PRIVILEGE V4.0 maturity: pending earnings become available
   // once Shopify shows the order delivered and the 30-day return window after
