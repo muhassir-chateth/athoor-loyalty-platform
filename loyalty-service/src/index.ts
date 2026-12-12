@@ -78,6 +78,7 @@ import { isV4Active } from "./privilege/ruleVersion.js";
 import { confirmV4DeliveryManually, runV4Maturity } from "./privilege/v4Earning.js";
 import { shopifyDeliveryEvidence, V4_MATURITY_CRON, V4_MATURITY_JOB } from "./privilege/v4Delivery.js";
 import { shopifyV4Gateway } from "./privilege/v4Redemption.js";
+import { BIRTHDAY_JOB, birthdayRewardEnabled, runBirthdayRewards, shopifyBirthdayGateway } from "./privilege/v4Birthday.js";
 import { PgFragranceProfileDataSource } from "./profile/fragranceProfile.js";
 import { PgPortalVisitRecorder, PgProfilePreferenceStore } from "./routes/profile.js";
 import { buildExportReaders } from "./privacy/exportComposition.js";
@@ -902,6 +903,15 @@ async function main(): Promise<void> {
       }
     };
     await scheduler.schedule(V4_MATURITY_JOB, V4_MATURITY_CRON, runMaturity);
+    // Birthday 15% (D-9): issues codes only; no email is sent. Off by default.
+    if (birthdayRewardEnabled()) {
+      const req = async (query: string, variables: Record<string, unknown>) => ({ data: await transport.request(query, variables) });
+      const v4gw = shopifyV4Gateway(req);
+      await scheduler.schedule(BIRTHDAY_JOB, "30 6 * * *", async () => {
+        const r = await runBirthdayRewards({ transactor, gateway: shopifyBirthdayGateway(req, (skus) => v4gw.eligibleVariants(skus)) });
+        app.log.info({ v4Birthday: r }, "V4 birthday rewards run completed");
+      });
+    }
   }
   // Retire the analytics cron entry left in `pgboss.schedule` by earlier deploys.
   // This is what stops new jobs being published onto a queue nothing consumes any

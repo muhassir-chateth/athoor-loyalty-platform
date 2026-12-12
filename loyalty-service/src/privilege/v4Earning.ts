@@ -170,11 +170,14 @@ async function lockOrder(tx: Queryable, orderId: number): Promise<V4OrderRow | u
 export interface RefundPayloadLike {
   id?: number | string;
   order_id?: number | string;
+  transactions?: Array<{ kind?: string; status?: string; amount?: string | number }> | null;
+  refund_shipping_lines?: Array<{ subtotal_amount_set?: { shop_money?: { amount?: string | number } } }> | null;
+  order_adjustments?: Array<{ kind?: string; amount?: string | number; tax_amount?: string | number }> | null;
   refund_line_items?: Array<{ line_item_id?: number | string; quantity?: number; subtotal?: string | number; subtotal_set?: { presentment_money?: { amount?: string | number } } }> | null;
 }
 
 /** Applies one refunds/create to a V4 order. Returns null when the order is not a V4 order. */
-export async function settleV4Refund(repo: LedgerRepository, tx: Queryable, refund: RefundPayloadLike): Promise<{ customerId: string } | null> {
+export async function settleV4Refund(repo: LedgerRepository, tx: Queryable, refund: RefundPayloadLike): Promise<{ customerId: string; unknownLines?: number } | null> {
   const orderId = Number(refund.order_id);
   if (!Number.isSafeInteger(orderId)) return null;
   const row = await lockOrder(tx, orderId);
@@ -183,15 +186,35 @@ export async function settleV4Refund(repo: LedgerRepository, tx: Queryable, refu
   if (refundId && row.allocations.refunds.includes(refundId)) return { customerId: row.customer_id };
   const lines = row.allocations.lines.map((l) => ({ ...l }));
   let touched = false;
+  let unknownLines = 0;
   for (const r of refund.refund_line_items ?? []) {
     const index = row.basket.lines.findIndex((l) => l.lineItemId === String(r.line_item_id));
-    if (index < 0) continue;
+    if (index < 0) { unknownLines += 1; continue; }
     const line = lines[index]!;
     const item = row.basket.lines[index]!;
     const qty = Math.max(0, Math.min(Number(r.quantity ?? 0), item.quantity));
     const amount = Math.round(Number(r.subtotal_set?.presentment_money?.amount ?? r.subtotal ?? 0) * 100);
     line.refundedPaid = Math.min(line.paid, line.refundedPaid + Math.max(0, amount));
     line.refundedReward = Math.min(line.reward, line.refundedReward + Math.floor((line.reward * qty) / item.quantity));
+    touched = true;
+  }
+  // Money refunded beyond the listed line items and shipping (an amount-only
+  // refund) is spread over the remaining paid merchandise in proportion.
+  const pence = (v: unknown) => { const n = Math.round(Number(v ?? 0) * 100); return Number.isFinite(n) ? Math.abs(n) : 0; };
+  const money = (refund.transactions ?? []).filter((t) => (t.kind ?? "").toLowerCase() === "refund" && (t.status ?? "success").toLowerCase() === "success").reduce((a, t) => a + pence(t.amount), 0);
+  const listed = (refund.refund_line_items ?? []).reduce((a, r) => a + pence(r.subtotal_set?.presentment_money?.amount ?? r.subtotal), 0);
+  const shipping = (refund.refund_shipping_lines ?? []).reduce((a, l) => a + pence(l.subtotal_amount_set?.shop_money?.amount), 0)
+    + (refund.order_adjustments ?? []).filter((a) => (a.kind ?? "").toLowerCase() === "shipping_refund").reduce((a, x) => a + pence(x.amount) + pence(x.tax_amount), 0);
+  let extra = Math.max(0, money - listed - shipping);
+  const open = lines.map((l) => Math.max(0, l.paid - l.refundedPaid));
+  const openTotal = open.reduce((a, b) => a + b, 0);
+  if (extra > 0 && openTotal > 0) {
+    extra = Math.min(extra, openTotal);
+    let given = 0;
+    lines.forEach((l, i) => {
+      const share = i === lines.length - 1 ? extra - given : Math.floor((extra * open[i]!) / openTotal);
+      const take = Math.min(open[i]!, share); l.refundedPaid += take; given += take;
+    });
     touched = true;
   }
   if (refundId) row.allocations.refunds.push(refundId);
@@ -207,7 +230,7 @@ export async function settleV4Refund(repo: LedgerRepository, tx: Queryable, refu
     row.returned_or_disputed = true;
   }
   await applyTargets(repo, tx, row);
-  return { customerId: row.customer_id };
+  return { customerId: row.customer_id, unknownLines };
 }
 
 /** Applies orders/cancelled to a V4 order: earning voided, the order's reward restored once. */

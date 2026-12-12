@@ -9,7 +9,7 @@ export const tiers = {
 } as const;
 export type Tier = keyof typeof tiers;
 export interface ProductRule { name: string; sku: string; price: number; points: number; floor: number | null; }
-// Each multipack is one permanent Shopify variant. The £110 collection is a different product.
+// Each multipack is one permanent Shopify variant.
 export const catalogue: Readonly<Record<string, ProductRule>> = Object.freeze({
   '51365109432659': { name: 'Identity', sku: 'MAL-IDE-50ML', price: 5000, points: 50, floor: 4200 },
   '54335785992531': { name: 'Identity · two bottles', sku: 'MAL-IDE-50ML-X2', price: 7999, points: 60, floor: null },
@@ -21,6 +21,8 @@ export const catalogue: Readonly<Record<string, ProductRule>> = Object.freeze({
   '54336177537363': { name: 'Gissah D’Aura · two bottles', sku: 'MAL-GDA-50ML-X2', price: 7250, points: 50, floor: null },
   '54336177570131': { name: 'Gissah D’Aura · three bottles', sku: 'MAL-GDA-50ML-X3', price: 10499, points: 60, floor: null },
   '53326393966931': { name: 'The House Collection', sku: 'MAL-HOUSE-3X50ML', price: 10999, points: 60, floor: null },
+  // Owner-approved 12 Dec 2026: 60 points, excluded from redemption like every bundle.
+  '54336194249043': { name: 'The Collection', sku: 'MAL-COMBO-3X50ML', price: 11000, points: 60, floor: null },
 });
 export interface Line {
   variant: string; quantity: number; unitPrice: number; compareAt: number | null;

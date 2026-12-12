@@ -18,8 +18,9 @@ describe("catalogue identity", () => {
   it("matches production variant ids and the same SKUs on any store", () => {
     expect(ruleFor("51365109432659")?.points).toBe(50);
     expect(ruleFor("69073000169671", "MAL-IDE-50ML")?.points).toBe(50); // staging variant, same SKU
-    expect(ruleFor("1", "MAL-COMBO-3X50ML")).toBeUndefined(); // The Collection £110: pending decision
-    expect(Object.keys(catalogue)).toHaveLength(10);
+    expect(ruleFor("1", "MAL-COMBO-3X50ML")?.points).toBe(60); // The Collection £110 (approved)
+    expect(ruleFor("1", "MAL-COMBO-3X50ML")?.floor).toBeNull(); // never redeemable
+    expect(Object.keys(catalogue)).toHaveLength(11);
   });
 });
 

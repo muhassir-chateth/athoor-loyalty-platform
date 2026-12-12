@@ -266,6 +266,7 @@ export async function dispatchWebhookJob(
         ? await deps.transactor.transaction((tx) => settleV4Refund(deps.repo, tx, (job.payload ?? {}) as RefundPayloadLike))
         : null;
       if (v4Refund) {
+        if (v4Refund.unknownLines) console.warn(JSON.stringify({ v4Refund: "unknown_line_items_ignored", count: v4Refund.unknownLines }));
         await enqueueCacheRefresh(deps, v4Refund.customerId);
       } else {
         const outcome = await handleRefundJob(job, deps);

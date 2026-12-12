@@ -11,6 +11,7 @@ import { LedgerRepository, type Queryable } from "../ledger/repository.js";
 import { dispatchWebhookJob } from "../worker.js";
 import { confirmV4DeliveryManually, runV4Maturity, type DeliveryEvidence } from "./v4Earning.js";
 import { readFileSync } from "node:fs";
+import { runBirthdayRewards, type BirthdayGateway } from "./v4Birthday.js";
 import { redeemV4, type V4DiscountGateway } from "./v4Redemption.js";
 import { ensureCustomerEnrollment } from "../enrollment/ensureCustomerEnrollment.js";
 import { privilegePosition } from "../routes/privilege.js";
@@ -77,12 +78,12 @@ d("THE ATHOOR PRIVILEGE V4.0 — live lifecycle on Postgres", () => {
     expect(Number((await q<{ s: string }>("SELECT lifetime_spend_gbp::text s FROM customers WHERE id=$1", [id]))[0]!.s)).toBe(50);
   });
 
-  it("bundles earn their fixed points once; the House Collection earns 60; The Collection (£110) earns 0", async () => {
+  it("bundles earn their fixed points once; the House Collection and The Collection each earn 60", async () => {
     const c = ++seq;
     expect((await target(await paid(c, [line("MAL-IDE-50ML-X3", "114.99")]))).target_points).toBe(80);
     expect((await target(await paid(c, [line("MAL-OLM-50ML-X2", "72.50")]))).target_points).toBe(50);
     expect((await target(await paid(c, [line("MAL-HOUSE-3X50ML", "109.99")]))).target_points).toBe(60);
-    expect((await target(await paid(c, [line("MAL-COMBO-3X50ML", "110.00")]))).target_points).toBe(0);
+    expect((await target(await paid(c, [line("MAL-COMBO-3X50ML", "110.00")]))).target_points).toBe(60);
   });
 
   it("tier multiplier applies to purchase points, rounded once per order (§6, §9)", async () => {
@@ -252,5 +253,54 @@ d("THE ATHOOR PRIVILEGE V4.0 — live lifecycle on Postgres", () => {
     expect(lots[1]!.expires_at).toBeNull();     // 40: frozen
     expect((await q<{ s: string }>("SELECT sum(remaining_points)::text s FROM point_lots"))[0]!.s).toBe(before);
     expect((await q("SELECT 1 FROM v4_legacy_expiry_freeze f JOIN point_lots p ON p.id=f.lot_id WHERE p.customer_id=$1", [id]))).toHaveLength(1);
+  });
+  it("refunds: proportional reversal, unknown lines ignored, amount-only refunds, duplicates applied once", async () => {
+    const c = ++seq;
+    const order = await paid(c, [line("MAL-IDE-50ML", "50.00", 3), line("MAL-OLM-50ML", "45.00", 1)]);
+    const id = await local(c);
+    await q("UPDATE v4_orders SET delivered_at = now() - interval '31 days' WHERE shopify_order_id = $1", [order]);
+    await runV4Maturity({ repo, transactor, delivery: delivered(31) });
+    expect(await v4Points(id)).toBe(190);
+    const spend = async () => Number((await q<{ s: string }>("SELECT lifetime_spend_gbp::text s FROM customers WHERE id=$1", [id]))[0]!.s);
+    const rows = (await q<{ basket: { lines: Array<{ lineItemId: string }> } }>("SELECT basket FROM v4_orders WHERE shopify_order_id=$1", [order]))[0]!.basket.lines;
+    const send = (rid: number, body: object) => dispatchWebhookJob({ webhookId: `rf${rid}-${Math.random()}`, topic: "refunds/create", shopDomain: "t", payload: { id: rid, order_id: order, ...body } }, deps());
+    // unknown line item: nothing changes
+    await send(order + 1, { refund_line_items: [{ line_item_id: 1, quantity: 1, subtotal: "50.00" }] });
+    expect([await v4Points(id), await spend(), (await target(order)).target_points]).toEqual([190, 195, 190]);
+    // one Identity bottle: -50 points, -£50 spend; replay applies once
+    await send(order + 2, { refund_line_items: [{ line_item_id: rows[0]!.lineItemId, quantity: 1, subtotal: "50.00" }] });
+    await send(order + 2, { refund_line_items: [{ line_item_id: rows[0]!.lineItemId, quantity: 1, subtotal: "50.00" }] });
+    expect([await v4Points(id), await spend()]).toEqual([140, 145]);
+    // amount-only £27 (shipping excluded): spread over the remaining £145 paid merchandise
+    await send(order + 3, { refund_line_items: [], transactions: [{ kind: "refund", status: "success", amount: "29.99" }], refund_shipping_lines: [{ subtotal_amount_set: { shop_money: { amount: "2.99" } } }] });
+    expect(await spend()).toBe(118);
+    expect((await target(order)).target_points).toBe(Math.floor(50 * 8138 / 5000 + 40 * 3662 / 4500));
+  });
+  it("D-9 birthday: one customer-bound one-bottle code per year inside the 30-day window; failure claims nothing", async () => {
+    const c = ++seq; await paid(c, [line("MAL-OLM-50ML", "45.00")]); const id = await local(c);
+    const now = new Date("2027-03-10T12:00:00Z");
+    await q("INSERT INTO customer_birthdays (customer_id, birth_month, birth_day) VALUES ($1, 3, 1)", [id]);
+    const made: Array<Record<string, unknown>> = [];
+    const gw = (fail = false): BirthdayGateway => ({
+      eligibleVariants: async (skus) => skus.map((s, i) => ({ gid: `gid://shopify/ProductVariant/${i + 1}`, sku: s })),
+      createBirthdayCode: async (input) => { if (fail) throw new Error("shopify down"); made.push(input as never); return "gid://shopify/DiscountCodeNode/1"; },
+      writeState: async () => {},
+    });
+    expect((await runBirthdayRewards({ transactor, gateway: gw(true), now: () => now })).failed).toBeGreaterThanOrEqual(1);
+    expect(await q("SELECT 1 FROM birthday_grants WHERE customer_id=$1", [id])).toHaveLength(0);
+    expect((await runBirthdayRewards({ transactor, gateway: gw(), now: () => now })).issued).toBeGreaterThanOrEqual(1);
+    expect((await runBirthdayRewards({ transactor, gateway: gw(), now: () => now })).issued).toBe(0);
+    const mine = made.filter((m) => JSON.stringify(m).includes(`Customer/${c}"`));
+    expect(mine).toHaveLength(1);
+    const d = mine[0] as { usesPerOrderLimit: number; usageLimit: number; startsAt: string; endsAt: string; combinesWith: object; customerGets: { value: { discountOnQuantity: { quantity: string; effect: { percentage: number } } } }; customerBuys: { value: { amount: string } } };
+    expect([d.usesPerOrderLimit, d.usageLimit, d.customerGets.value.discountOnQuantity.quantity, d.customerGets.value.discountOnQuantity.effect.percentage, d.customerBuys.value.amount]).toEqual([1, 1, "1", 0.15, "45.00"]);
+    expect(d.startsAt).toBe("2027-03-01T00:00:00.000Z");
+    expect(d.endsAt).toBe("2027-03-31T00:00:00.000Z");
+    expect(d.combinesWith).toEqual({ orderDiscounts: false, productDiscounts: false, shippingDiscounts: true });
+    // outside the window: nothing
+    const c2 = ++seq; await paid(c2, [line("MAL-OLM-50ML", "45.00")]); const id2 = await local(c2);
+    await q("INSERT INTO customer_birthdays (customer_id, birth_month, birth_day) VALUES ($1, 7, 20)", [id2]);
+    await runBirthdayRewards({ transactor, gateway: gw(), now: () => now });
+    expect(await q("SELECT 1 FROM birthday_grants WHERE customer_id=$1", [id2])).toHaveLength(0);
   });
 });
