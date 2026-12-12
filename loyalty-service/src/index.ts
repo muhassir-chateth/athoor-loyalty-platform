@@ -903,7 +903,7 @@ async function main(): Promise<void> {
       }
     };
     await scheduler.schedule(V4_MATURITY_JOB, V4_MATURITY_CRON, runMaturity);
-    // Birthday 15% (D-9): issues codes only; no email is sent. Off by default.
+    // Birthday £6.75 one-bottle code (D-9): issues codes only; no email is sent. Off by default.
     if (birthdayRewardEnabled()) {
       const req = async (query: string, variables: Record<string, unknown>) => ({ data: await transport.request(query, variables) });
       const v4gw = shopifyV4Gateway(req);

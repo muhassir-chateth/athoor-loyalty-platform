@@ -276,7 +276,7 @@ d("THE ATHOOR PRIVILEGE V4.0 — live lifecycle on Postgres", () => {
     expect(await spend()).toBe(118);
     expect((await target(order)).target_points).toBe(Math.floor(50 * 8138 / 5000 + 40 * 3662 / 4500));
   });
-  it("D-9 birthday: one customer-bound one-bottle code per year inside the 30-day window; failure claims nothing", async () => {
+  it("D-9 birthday: one customer-bound £6.75 one-bottle code per year inside the 30-day window; failure claims nothing", async () => {
     const c = ++seq; await paid(c, [line("MAL-OLM-50ML", "45.00")]); const id = await local(c);
     const now = new Date("2027-03-10T12:00:00Z");
     await q("INSERT INTO customer_birthdays (customer_id, birth_month, birth_day) VALUES ($1, 3, 1)", [id]);
@@ -292,8 +292,11 @@ d("THE ATHOOR PRIVILEGE V4.0 — live lifecycle on Postgres", () => {
     expect((await runBirthdayRewards({ transactor, gateway: gw(), now: () => now })).issued).toBe(0);
     const mine = made.filter((m) => JSON.stringify(m).includes(`Customer/${c}"`));
     expect(mine).toHaveLength(1);
-    const d = mine[0] as { usesPerOrderLimit: number; usageLimit: number; startsAt: string; endsAt: string; combinesWith: object; customerGets: { value: { discountOnQuantity: { quantity: string; effect: { percentage: number } } } }; customerBuys: { value: { amount: string } } };
-    expect([d.usesPerOrderLimit, d.usageLimit, d.customerGets.value.discountOnQuantity.quantity, d.customerGets.value.discountOnQuantity.effect.percentage, d.customerBuys.value.amount]).toEqual([1, 1, "1", 0.15, "45.00"]);
+    const d = mine[0] as { usageLimit: number; appliesOncePerCustomer: boolean; startsAt: string; endsAt: string; combinesWith: object; minimumRequirement: { subtotal: { greaterThanOrEqualToSubtotal: string } }; customerGets: { value: { discountAmount: { amount: string; appliesOnEachItem: boolean } }; items: { products: { productVariantsToAdd: string[] } } }; customerBuys?: unknown };
+    // £6.75 once per order (not per item), single bottles only, £45 minimum eligible spend
+    expect([d.usageLimit, d.appliesOncePerCustomer, d.customerGets.value.discountAmount.amount, d.customerGets.value.discountAmount.appliesOnEachItem, d.minimumRequirement.subtotal.greaterThanOrEqualToSubtotal]).toEqual([1, true, "6.75", false, "45.00"]);
+    expect(d.customerBuys).toBeUndefined();
+    expect(d.customerGets.items.products.productVariantsToAdd).toHaveLength(3);
     expect(d.startsAt).toBe("2027-03-01T00:00:00.000Z");
     expect(d.endsAt).toBe("2027-03-31T00:00:00.000Z");
     expect(d.combinesWith).toEqual({ orderDiscounts: false, productDiscounts: false, shippingDiscounts: true });
