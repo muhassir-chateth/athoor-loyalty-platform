@@ -28,6 +28,7 @@ export const ADMIN_PERMISSIONS: Readonly<Record<string, readonly StaffRole[]>> =
   "GET /v1/admin/console/customers/:customerId": ALL,
   "GET /v1/admin/customers/:customerId/ledger": ALL,
   "GET /v1/admin/console/audit": OWNER_MANAGER,
+  "GET /v1/admin/console/executive": OWNER_MANAGER,
   "GET /v1/admin/analytics": OWNER_MANAGER,
   "GET /v1/admin/fraud-review": OWNER_MANAGER,
   "GET /v1/admin/benefit-requests": ALL,

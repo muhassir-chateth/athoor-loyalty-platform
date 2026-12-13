@@ -131,6 +131,28 @@ export class ShopifyCustomerReader {
     });
   }
 
+  /** Every visible order store-wide (Shopify's 60-day window applies without read_all_orders), 50 per page, cached 60 s.
+   *  Orders tagged `qa-synthetic` are treated like Shopify test orders and excluded from commercial analytics. */
+  allOrders(fresh = false): Promise<import("./executive.js").ExecOrder[]> {
+    return this.cached("all-orders", fresh, async () => {
+      const out: import("./executive.js").ExecOrder[] = [];
+      let after: string | null = null;
+      const withReturns = this.returnsAvailable !== false;
+      for (let page = 0; page < 200; page++) {
+        const r: any = await this.gql.request(`query($after: String) { orders(first: 50, after: $after, sortKey: CREATED_AT) { pageInfo { hasNextPage endCursor } nodes { ${ORDER_FIELDS(withReturns)} tags customer { id } } } }`, { after });
+        for (const n of r.orders.nodes) {
+          const o = orderOf(n, withReturns);
+          out.push({ id: o.id, name: o.name, createdAt: o.createdAt, cancelledAt: o.cancelledAt, test: o.test || (n.tags ?? []).includes("qa-synthetic"),
+            customerId: n.customer?.id ? gidNum(n.customer.id) : null, subtotal: o.subtotal, discounts: o.discounts, shipping: o.shipping, tax: o.tax, total: o.total,
+            refunds: o.refunds.map((x) => ({ createdAt: x.createdAt, amount: x.amount })), discountCodes: o.discountCodes,
+            lines: o.lines.map((l) => ({ title: l.title, quantity: l.quantity, discounted: l.discounted })), delivery: o.delivery });
+        }
+        if (!r.orders.pageInfo.hasNextPage) break;
+        after = r.orders.pageInfo.endCursor;
+      }
+      return out;
+    });
+  }
   /** Order number (e.g. "#1013" or "1013") → Shopify customer id, or null. */
   async customerIdForOrder(orderName: string): Promise<string | null> {
     const name = orderName.startsWith("#") ? orderName : `#${orderName}`;

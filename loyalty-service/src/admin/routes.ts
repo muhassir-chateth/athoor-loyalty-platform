@@ -138,6 +138,7 @@ export interface AdminRouterOptions {
   consoleReads?: ConsoleReadSource;
   /** Customer 360 (Increment 1): Shopify + ledger merged, read-only. */
   customer360?: Customer360;
+  executive?: import("./executive.js").ExecutiveAnalytics;
 }
 
 /** Request body for POST /v1/admin/benefit-requests/:id/transition (task 41). */
@@ -218,6 +219,18 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
   });
 
   // Customer 360 directory + profile (Increment 1). Read-only; PII masked server-side for Support.
+  const exec = opts.executive;
+  if (exec) {
+    app.get("/console/executive", async (req, reply) => {
+      const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+      const q = z.object({ preset: z.enum(["today", "7d", "30d", "90d", "12m", "mtd", "ytd", "all", "custom"]).default("30d"), from: day.optional(), to: day.optional(), fresh: z.enum(["0", "1"]).optional() })
+        .refine((v) => v.preset !== "custom" || (v.from && v.to && v.from <= v.to && Date.parse(v.to) - Date.parse(v.from) <= 3660 * 864e5), { message: "custom requires from ≤ to (max 10 years)" })
+        .safeParse(req.query);
+      if (!q.success) return sendValidationError(reply, q.error);
+      reply.header("cache-control", "no-store");
+      return exec.dashboard({ preset: q.data.preset, from: q.data.from, to: q.data.to, fresh: q.data.fresh === "1" });
+    });
+  }
   const c360 = opts.customer360;
   if (c360) {
     app.get("/console/c360", async (req, reply) => {

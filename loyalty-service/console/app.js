@@ -14,7 +14,7 @@
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
       if (v === false || v == null) continue;
-      if (k === "class") el.className = v; else if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? "" : String(v));
+      if (k === "class") el.className = v; else if (k === "style") el.style.cssText = String(v); /* CSSOM: allowed under style-src 'self' */ else if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? "" : String(v));
     }
     for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
     return el;
@@ -148,7 +148,7 @@
     if (!S.me) return;
     const [path, qs] = location.hash.slice(2).split("?"); const [sec, arg] = path.split("/");
     for (const a of $("nav").querySelectorAll("a")) { a.removeAttribute("aria-current"); if (a.dataset.s === (sec === "customer" ? "customers" : sec)) a.setAttribute("aria-current", "page"); }
-    const run = { overview: overviewView, customers: () => customersView(new URLSearchParams(qs || "")), customer: () => customerView(decodeURIComponent(arg || ""), new URLSearchParams(qs || "")), liabilities: liabilitiesView, analytics: analyticsView, audit: auditView }[sec] || overviewView;
+    const run = { overview: () => overviewView(new URLSearchParams(qs || "")), customers: () => customersView(new URLSearchParams(qs || "")), customer: () => customerView(decodeURIComponent(arg || ""), new URLSearchParams(qs || "")), liabilities: liabilitiesView, analytics: () => analyticsView(new URLSearchParams(qs || "")), audit: auditView }[sec] || (() => overviewView(new URLSearchParams()));
     render(h("p", { class: "muted center pad" }, "Loading…"));
     Promise.resolve(run()).catch((e) => { if (e.message !== "unauthorised") render(h("h1", {}, "Unable to load"), h("p", { class: "err" }, e.message)); });
   }
@@ -163,14 +163,6 @@
       kpi("Issued vouchers", int(L.vouchersIssued.legacy.count + L.vouchersIssued.v4.count), h("span", {}, "Legacy ", gbp(L.vouchersIssued.legacy.valueGBP), " · V4 ", gbp(L.vouchersIssued.v4.valueGBP))),
       kpi("Legacy expiring ≤30d", int(L.legacy.expiringIn30Days), int(L.legacy.redeemableCustomers) + " members can redeem"));
   }
-  async function overviewView() {
-    const o = await api("/console/overview");
-    render(head("Overview", "As of " + date(o.asOf)),
-      h("div", { class: "grid" }, kpi("Loyalty members", int(o.members.total), int(o.members.joinedLast30Days) + " joined in 30 days", { icon: "customers" }), ...o.tiers.map((t) => kpi(t.v4Circle, int(t.count), "members", { icon: "membership" }))),
-      h("div", { class: "section" }, h("h2", {}, "Points & liabilities"), liabilityCards(o.liabilities), h("p", { class: "small muted" }, "Pending points are potential future exposure, not a current liability. ", h("a", { href: "#/liabilities" }, "Breakdown"))),
-      h("div", { class: "section" }, h("h2", {}, "Recent staff activity"), auditTable(o.recentAudit)),
-      h("p", { class: "small muted" }, "Commercial and delivery intelligence arrive in the next approved increments."));
-  }
   async function liabilitiesView() {
     const L = await api("/console/liabilities");
     render(head("Reward liabilities", "As of " + date(L.asOf)), liabilityCards(L), h("div", { class: "section" }, table([{ t: "Bucket", v: (r) => r[0] }, { t: "Points", n: 1, v: (r) => r[1] }, { t: "Value", n: 1, v: (r) => r[2] }, { t: "Treatment", sm: 1, v: (r) => r[3] }], [
@@ -181,12 +173,126 @@
       ["V4 pending points", int(L.v4Pending.points), gbp(L.v4Pending.potentialGBP), "Potential exposure only"],
     ])), h("ul", { class: "notes" }, L.notes.map((n) => h("li", {}, n))));
   }
-  async function analyticsView() {
-    const now = new Date(), start = new Date(now.getTime() - 90 * 864e5);
-    const a = await api("/analytics?start=" + start.toISOString() + "&end=" + now.toISOString());
-    render(head("Analytics", "Last 90 days · computed " + date(a.computedAt)),
-      h("div", { class: "grid" }, kpi("Customer lifetime value", gbp(a.clv)), kpi("Repeat purchase rate", pct(a.repeatPurchaseRate, 100)), kpi("Enrolled", pct(a.engagement.enrolledPct)), kpi("Active", pct(a.engagement.activePct)), kpi("Redemption rate", pct(a.redemption.redemptionRate, 100))),
-      h("p", { class: "small muted" }, "Interactive commercial analytics arrive in Increment 3."));
+  // ---------- Increment 3: executive overview & analytics ----------
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const sv = (tag, attrs, ...kids) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) if (v != null) e.setAttribute(k, v); for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k))); return e; };
+  const PRESETS = [["today", "Today"], ["7d", "7D"], ["30d", "30D"], ["90d", "90D"], ["12m", "12M"], ["mtd", "MTD"], ["ytd", "YTD"], ["all", "All time"]];
+  const dshort = (d) => new Date(d + (d.length === 7 ? "-01" : "") + "T12:00:00Z").toLocaleDateString("en-GB", d.length === 7 ? { month: "short", year: "2-digit" } : { day: "numeric", month: "short" });
+  const dlong = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const rangeLbl = (r) => (r.from === r.to ? dlong(r.from) : dlong(r.from) + " – " + dlong(r.to));
+  function execState(p) {
+    const saved = JSON.parse(sessionStorage.getItem("athoor.range") || "{}");
+    const st = { preset: p.get("preset") || saved.preset || "30d", from: p.get("from") || saved.from || "", to: p.get("to") || saved.to || "" };
+    sessionStorage.setItem("athoor.range", JSON.stringify(st)); return st;
+  }
+  const execQs = (st, fresh) => { const q = new URLSearchParams({ preset: st.preset }); if (st.preset === "custom") { q.set("from", st.from); q.set("to", st.to); } if (fresh) q.set("fresh", "1"); return q.toString(); };
+  function filterBar(page, st, data) {
+    const go = (patch) => { const n = { ...st, ...patch }; location.hash = "#/" + page + "?" + execQs(n); };
+    const f = h("input", { type: "date", value: st.from || data.range.from, max: data.range.to, "aria-label": "From" }), t = h("input", { type: "date", value: st.to || data.range.to, "aria-label": "To" });
+    return h("div", { class: "filters", role: "group", "aria-label": "Date range" },
+      h("div", { class: "seg" }, PRESETS.map(([k, l]) => h("button", { type: "button", class: st.preset === k ? "on" : "", "aria-pressed": String(st.preset === k), onclick: () => go({ preset: k }) }, l))),
+      h("form", { class: "custom", onsubmit: (e) => { e.preventDefault(); if (f.value && t.value && f.value <= t.value) go({ preset: "custom", from: f.value, to: t.value }); } }, f, h("span", { class: "muted" }, "to"), t, h("button", { class: "btn2", type: "submit" }, "Apply")),
+      h("button", { class: "btn2", type: "button", onclick: () => { location.hash = "#/" + page + "?" + execQs(st, true); } }, icon("refresh"), "Refresh"));
+  }
+  const delta = (k, invert) => {
+    if (!k || k.change === null || k.change === undefined) return h("span", { class: "delta none" }, k && k.previous === null ? "No comparison" : "—");
+    const up = k.change > 0, good = invert ? !up : up;
+    return h("span", { class: "delta " + (k.change === 0 ? "flat" : good ? "good" : "bad") }, (k.change > 0 ? "▲ " : k.change < 0 ? "▼ " : "") + Math.abs(k.change).toLocaleString("en-GB", { maximumFractionDigits: 1 }) + "%");
+  };
+  const mk = (label, k, fmtv, sub, opts = {}) => kpi(label, k && k.value !== null && k.value !== undefined ? fmtv(k.value) : UN(), h("span", { class: "kpisub" }, delta(k, opts.invert), sub ? h("span", { class: "muted" }, " ", sub) : null), opts);
+  const ctx = (d) => h("p", { class: "ctx muted small" }, rangeLbl(d.range), d.previous ? " · compared with " + rangeLbl(d.previous) : " · no comparison period", " · Europe/London · GBP");
+  function covNotices(d) {
+    const c = d.commerce;
+    return [!d.sources.shopify.available ? h("div", { class: "notice", role: "status" }, "Shopify data is unavailable (" + d.sources.shopify.reason + "). Commercial figures read “Unavailable”; membership figures come from the loyalty ledger.") : null,
+      c && !c.coverage.complete ? h("div", { class: "notice", role: "status" }, c.coverage.note) : null,
+      c && c.coverage.complete && d.previous && c.coverage.previousComplete === false ? h("div", { class: "notice", role: "status" }, "The comparison period reaches before Shopify's visible order window, so comparisons are withheld.") : null];
+  }
+  function lineChart(points, opts) {
+    const W = 640, H = 220, P = { l: 52, r: 12, t: 14, b: 28 }, n = points.length;
+    const vals = points.flatMap((p) => [p.v, p.p]).filter((v) => v !== null && v !== undefined);
+    const max = Math.max(1, ...vals), min = Math.min(0, ...vals); const step = Math.pow(10, Math.floor(Math.log10(max - min || 1))); const top = Math.ceil(max / step) * step;
+    const x = (i) => P.l + (n === 1 ? (W - P.l - P.r) / 2 : (i * (W - P.l - P.r)) / (n - 1)), y = (v) => P.t + (H - P.t - P.b) * (1 - (v - min) / (top - min || 1));
+    const path = (k) => points.map((p, i) => (p[k] === null || p[k] === undefined ? null : (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p[k]).toFixed(1))).filter(Boolean).join(" ").replace(/^L/, "M");
+    const grid = [0, 0.5, 1].map((f) => { const v = min + (top - min) * f; return [sv("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), class: "gl" }), sv("text", { x: P.l - 8, y: y(v) + 4, class: "ax", "text-anchor": "end" }, opts.axis(v))]; });
+    const every = Math.max(1, Math.ceil(n / 7));
+    const tip = h("div", { class: "tip", hidden: true });
+    const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": opts.label },
+      grid, points.map((p, i) => (i % every === 0 || i === n - 1 ? sv("text", { x: x(i), y: H - 8, class: "ax", "text-anchor": "middle" }, dshort(p.key)) : null)),
+      points.some((p) => p.p !== null && p.p !== undefined) ? sv("path", { d: path("p"), class: "prev" }) : null,
+      n > 1 ? sv("path", { d: path("v") + ` L${x(n - 1)} ${y(Math.max(min, 0))} L${x(0)} ${y(Math.max(min, 0))} Z`, class: "area" }) : null,
+      sv("path", { d: path("v"), class: "line" }), n === 1 ? sv("circle", { cx: x(0), cy: y(points[0].v), r: 4, class: "dot" }) : null);
+    const hit = sv("rect", { x: P.l, y: P.t, width: W - P.l - P.r, height: H - P.t - P.b, fill: "transparent", class: "hit" });
+    const idxAt = (ev) => { const r = svg.getBoundingClientRect(); const px = ((ev.clientX - r.left) / r.width) * W; return Math.max(0, Math.min(n - 1, Math.round(((px - P.l) / (W - P.l - P.r)) * (n - 1)))); };
+    const cursor = sv("line", { class: "cur", y1: P.t, y2: H - P.b, visibility: "hidden" });
+    svg.append(cursor, hit);
+    hit.addEventListener("mousemove", (ev) => { const i = idxAt(ev), p = points[i]; cursor.setAttribute("x1", x(i)); cursor.setAttribute("x2", x(i)); cursor.setAttribute("visibility", "visible");
+      tip.replaceChildren(h("b", {}, dshort(p.key)), h("div", {}, opts.label.split(" ")[0] + " ", opts.fmt(p.v)), p.p !== null && p.p !== undefined ? h("div", { class: "muted" }, (opts.pLabel || "Previous") + " ", opts.fmt(p.p)) : null, p.n !== undefined ? h("div", { class: "muted" }, p.n + " order" + (p.n === 1 ? "" : "s")) : null);
+      tip.hidden = false; const r = svg.getBoundingClientRect(); tip.style.left = Math.min(r.width - 150, Math.max(0, (x(i) / W) * r.width - 60)) + "px"; });
+    hit.addEventListener("mouseleave", () => { tip.hidden = true; cursor.setAttribute("visibility", "hidden"); });
+    if (opts.onPick) hit.addEventListener("click", (ev) => opts.onPick(points[idxAt(ev)]));
+    const legend = h("div", { class: "legend small muted" }, h("span", { class: "k line" }), " This period ", points.some((p) => p.p !== null && p.p !== undefined) ? [h("span", { class: "k prev" }), " " + (opts.pLabel || "Previous period")] : null);
+    const data = h("details", { class: "data" }, h("summary", {}, "View as table"), table([{ t: "Period", v: (p) => dshort(p.key) }, { t: opts.label, n: 1, v: (p) => opts.fmt(p.v) }, { t: opts.pLabel || "Previous", n: 1, sm: 1, v: (p) => (p.p === null || p.p === undefined ? "—" : opts.fmt(p.p)) }],
+      points, opts.onPick ? (p) => opts.onPick(p) : null));
+    return h("div", { class: "chartbox" }, h("div", { class: "chartwrap" }, svg, tip), legend, data);
+  }
+  function bars(rows, opts) { // rows: {label, value, sub?, href?}
+    const max = Math.max(1, ...rows.map((r) => r.value || 0));
+    if (!rows.length) return h("p", { class: "muted small" }, opts.empty || "Nothing in this period.");
+    return h("ul", { class: "bars" }, rows.map((r) => h("li", {}, (r.href ? (c) => h("a", { href: r.href, title: "Open matching customers" }, c) : (c) => c)(h("span", { class: "bl" }, r.label)),
+      h("span", { class: "bt", "aria-hidden": "true" }, (() => { const i = h("i", {}); i.style.width = Math.max(2, (100 * (r.value || 0)) / max).toFixed(1) + "%"; return i; })()), h("span", { class: "bv" }, opts.fmt(r.value), r.sub ? h("span", { class: "muted" }, " · " + r.sub) : null))));
+  }
+  function drillList(d, bucketKey) {
+    const rows = d.commerce.orders.filter((o) => o.bucket === bucketKey);
+    return h("div", { class: "panel drill" }, h("h3", {}, "Orders · " + dshort(bucketKey)), table([{ t: "Order", v: (o) => o.name }, { t: "Placed", sm: 1, v: (o) => date(o.createdAt) },
+      { t: "After discounts", n: 1, v: (o) => (o.cancelled ? h("span", { class: "chip bad" }, "Cancelled") : gbp(o.netGBP)) }, { t: "Delivery", sm: 1, v: (o) => deliveryChip(o.delivery) }],
+      rows, (o) => { if (o.customerId) location.hash = "#/customer/" + o.customerId; }, { empty: "No orders in this period." }), h("p", { class: "small muted" }, "Select an order to open the customer’s profile. Refunds are dated when issued, so a day’s net sales can differ from its orders."));
+  }
+  const tierRows = (d) => d.membership.tiers.map((t) => ({ label: TIERS[t.tier] || t.tier, value: t.count, href: "#/customers?member=yes&tier=" + t.tier }));
+  const DEF = (d) => h("details", { class: "defs small" }, h("summary", {}, "How figures are calculated"), h("dl", { class: "kv" }, Object.entries({ "Gross sales": d.definitions.grossSales, "Net sales": d.definitions.netSales, "Average order value": d.definitions.aov, Exclusions: d.definitions.excluded, "New customer": d.definitions.newCustomer, "Lifetime spend": d.definitions.lifetimeSpend }).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])));
+  function bridge(c) {
+    const k = c.kpis, row = (l, v, cls) => h("div", { class: "br " + (cls || "") }, h("span", {}, l), h("span", {}, v));
+    return h("div", { class: "panel" }, h("h2", {}, "Gross to net"),
+      row("Gross sales", gbp(k.grossSales.value)), row("Discounts", h("span", {}, "−", gbp(k.discounts.value)), "neg"), row("Refunds", h("span", {}, "−", gbp(k.refunds.value)), "neg"),
+      row("Net sales", gbp(k.netSales.value), "tot"), row("Delivery charges", gbp(k.delivery.value), "aside"), row("Tax", gbp(k.tax.value), "aside"),
+      h("p", { class: "small muted" }, int(k.cancelled.value) + " cancelled · " + int(c.coverage.testOrdersExcluded) + " test order(s) excluded · refund rate " + (k.refundRate.value === null ? "—" : k.refundRate.value + "%")));
+  }
+  async function overviewView(p) {
+    const st = execState(p || new URLSearchParams()); const d = await api("/console/executive?" + execQs(st, p && p.get("fresh")));
+    const c = d.commerce, k = c ? c.kpis : {}, L = d.liabilities;
+    const drill = h("div", {});
+    const pts = c ? c.series.points.map((s) => ({ key: s.key, v: s.netSales, p: s.previousNetSales, n: s.orders })) : [];
+    render(head("Executive overview", d.sources.shopify.available && d.sources.shopify.refreshedAt ? "Shopify refreshed " + date(d.sources.shopify.refreshedAt) : ""), filterBar("overview", st, d), ctx(d), covNotices(d),
+      h("div", { class: "grid kpis" }, mk("Net sales", k.netSales, gbp, null, { feature: true, icon: "liabilities" }), mk("Orders", k.orders, int, null, { icon: "order" }), mk("Average order", k.aov, gbp),
+        mk("New customers", k.newCustomers, int, null, { icon: "customers" }), mk("Returning customers", k.returningRate, (v) => v + "%", k.purchasingCustomers && k.purchasingCustomers.value !== null ? "of " + k.purchasingCustomers.value + " buyers" : null),
+        kpi("Outstanding liability", h("span", {}, gbp(L.totals.currentLiabilityGBP.low), " – ", gbp(L.totals.currentLiabilityGBP.high)), h("span", { class: "muted" }, "Points + issued vouchers · as of now"), { icon: "points" })),
+      c ? h("div", { class: "cols w" }, h("div", { class: "panel" }, h("h2", {}, "Net sales"), lineChart(pts, { label: "Net sales", fmt: gbp, axis: (v) => "£" + Math.round(v).toLocaleString("en-GB"), onPick: (pt) => { drill.replaceChildren(drillList(d, pt.key)); drill.scrollIntoView({ behavior: "smooth", block: "nearest" }); } }), drill), bridge(c)) : null,
+      h("div", { class: "cols" },
+        h("div", { class: "panel" }, h("h2", {}, "Top fragrances"), c ? bars(c.fragrances.slice(0, 5).map((f) => ({ label: f.title, value: f.netGBP, sub: f.quantity + " bottle" + (f.quantity === 1 ? "" : "s") })), { fmt: gbp }) : UN(), h("p", { class: "small" }, h("a", { href: "#/analytics?" + execQs(st) }, "Full analytics"))),
+        h("div", { class: "panel" }, h("h2", {}, "The Athoor Privilege"), h("div", { class: "mini" }, mk("New members", d.membership.newMembers, int), mk("Points earned", d.membership.earned, int), mk("Points redeemed", d.membership.redeemed, int)),
+          bars(tierRows(d), { fmt: int, empty: "No members yet." }), h("p", { class: "small muted" }, "Tier mix is current, not period-based. Liability is valued under the approved rules; pending V4 points are potential exposure only. ", h("a", { href: "#/liabilities" }, "Breakdown")))),
+      DEF(d));
+  }
+  async function analyticsView(p) {
+    const st = execState(p || new URLSearchParams()); const d = await api("/console/executive?" + execQs(st, p && p.get("fresh")));
+    const c = d.commerce, k = c ? c.kpis : {}, m = d.membership;
+    let loyalty = null; try { loyalty = await api("/analytics?start=" + encodeURIComponent(d.range.from + "T00:00:00.000Z") + "&end=" + encodeURIComponent(d.range.to + "T23:59:59.999Z")); } catch { loyalty = null; }
+    const memPts = m.series.map((s) => ({ key: s.key, v: s.earned, p: s.redeemed }));
+    const DL = (x) => (DELIVERY[x] || [x])[0];
+    render(head("Analytics", d.sources.shopify.available && d.sources.shopify.refreshedAt ? "Shopify refreshed " + date(d.sources.shopify.refreshedAt) : ""), filterBar("analytics", st, d), ctx(d), covNotices(d),
+      h("div", { class: "section" }, h("h2", {}, "Sales"), h("div", { class: "grid kpis" }, mk("Gross sales", k.grossSales, gbp), mk("Discounts", k.discounts, gbp, null, { invert: true }), mk("Refunds", k.refunds, gbp, null, { invert: true }), mk("Net sales", k.netSales, gbp, null, { feature: true }), mk("Delivery charges", k.delivery, gbp), mk("Average order", k.aov, gbp))),
+      h("div", { class: "section" }, h("h2", {}, "Customers"), h("div", { class: "grid kpis" }, mk("Buying customers", k.purchasingCustomers, int), mk("New customers", k.newCustomers, int), mk("Returning", k.returningCustomers, int), mk("Returning rate", k.returningRate, (v) => v + "%"),
+        mk("New Shopify accounts", k.newAccounts, int, "acquisition"), kpi("Guest orders", c ? int(c.guestOrders) : UN(), "No customer account")), h("p", { class: "small" }, h("a", { href: "#/customers?sort=joined&dir=desc" }, "Newest customers in Customer 360"))),
+      h("div", { class: "cols" },
+        h("div", { class: "panel" }, h("h2", {}, "Fragrance performance"), c ? table([{ t: "Fragrance", v: (f) => f.title }, { t: "Bottles", n: 1, v: (f) => int(f.quantity) }, { t: "Orders", n: 1, sm: 1, v: (f) => int(f.orders) }, { t: "Net (after discounts)", n: 1, v: (f) => gbp(f.netGBP) }], c.fragrances, null, { empty: "No fragrance sales in this period." }) : UN()),
+        h("div", { class: "panel" }, h("h2", {}, "Discount codes"), c ? table([{ t: "Code", v: (x) => h("span", { class: "mono" }, x.code) }, { t: "Orders", n: 1, v: (x) => int(x.orders) }, { t: "Discount given", n: 1, v: (x) => gbp(x.amountGBP) }], c.discountCodes, null, { empty: "No discount codes used in this period." }) : UN(),
+          c ? h("p", { class: "small muted" }, "Where an order has several codes, its discount is split evenly between them. Automatic discounts appear in the total only.") : null)),
+      h("div", { class: "cols" },
+        h("div", { class: "panel" }, h("h2", {}, "Points earned vs redeemed"), lineChart(memPts, { pLabel: "Redeemed", label: "Earned points", fmt: (v) => int(v), axis: (v) => Math.round(v).toLocaleString("en-GB") }), h("p", { class: "small muted" }, "From the loyalty ledger (complete history). Expired " + m.expired.value + " · reversed " + m.reversed.value + ".")),
+        h("div", { class: "panel" }, h("h2", {}, "Delivery status"), c ? bars(Object.entries(c.delivery).map(([s, n]) => ({ label: DL(s), value: n, href: "#/customers?delivery=" + s })), { fmt: int, empty: "No orders in this period." }) : UN(), h("p", { class: "small muted" }, "Orders placed in the period. Delivered means verified by the carrier or confirmed by staff. Returns read from Shopify."))),
+      h("div", { class: "section" }, h("h2", {}, "The Athoor Privilege"), h("div", { class: "grid kpis" }, mk("New members", m.newMembers, int), mk("Points earned", m.earned, int), mk("Points redeemed", m.redeemed, int),
+        kpi("Redemption rate", loyalty ? pct(loyalty.redemption.redemptionRate, 100) : UN(), "members who redeemed"), kpi("Enrolled", loyalty ? pct(loyalty.engagement.enrolledPct) : UN(), "of customers"), kpi("Active", loyalty ? pct(loyalty.engagement.activePct) : UN(), "in period")),
+        h("div", { class: "panel" }, h("h3", {}, "Tier mix (current)"), bars(tierRows(d), { fmt: int, empty: "No members yet." }))),
+      DEF(d));
   }
   function auditTable(rows) {
     return table([{ t: "When", v: (r) => date(r.at) }, { t: "Action", v: (r) => r.type.replace(/_/g, " ") }, { t: "By", v: (r) => r.actorName || r.actor }, { t: "Customer", sm: 1, v: (r) => (r.customerId ? r.customerId.slice(0, 8) + "…" : "—") }], rows, null, { empty: "No staff actions recorded yet." });

@@ -25,6 +25,7 @@ import { SharedSecretAdminAuthenticator } from "./admin/adminAuth.js";
 import { CompositeAdminAuthenticator, HttpJwksSource, PgStaffDirectory, SupabaseStaffAuthenticator } from "./admin/staffAuth.js";
 import { PgConsoleReadSource } from "./admin/consoleReads.js";
 import { Customer360, PgCustomer360Source } from "./admin/customer360.js";
+import { ExecutiveAnalytics, PgExecutiveSource } from "./admin/executive.js";
 import { ShopifyCustomerReader } from "./admin/consoleShopify.js";
 import { LedgerAdminAdjustmentService } from "./admin/adjustmentService.js";
 import { PgAdminCustomerLedgerSource } from "./admin/customerView.js";
@@ -230,6 +231,8 @@ async function main(): Promise<void> {
   // GraphQL queries and nothing else. `app.log` is not available yet, so the
   // degradation reporter is bound lazily below via the mutable `app` reference.
   let purchaseHistoryDegraded: ((err: unknown, customerId: string) => void) | undefined;
+  // One Shopify reader for the staff console (Customer 360 + executive analytics share its 60 s cache).
+  const consoleShopifyReader = config.staffConsole.enabled && adminToken ? new ShopifyCustomerReader(new ShopifyGraphqlTransport(config.shopify.shopDomain, adminToken)) : null;
   const shopifyPurchaseHistory = adminToken
     ? new CachingPurchaseHistorySource(
         new ShopifyGraphqlPurchaseHistorySource(
@@ -539,11 +542,13 @@ async function main(): Promise<void> {
     // Customer 360: Shopify read via the service's own Admin token (60 s cache) merged with the ledger.
     customer360: config.staffConsole.enabled
       ? new Customer360(
-          adminToken ? new ShopifyCustomerReader(new ShopifyGraphqlTransport(config.shopify.shopDomain, adminToken)) : null,
+          consoleShopifyReader,
           new PgCustomer360Source(pool),
           new PgConsoleReadSource(pool),
         )
       : undefined,
+    // Increment 3: executive analytics share the same Shopify reader (one 60 s cache, no extra client).
+    executive: config.staffConsole.enabled ? new ExecutiveAnalytics(consoleShopifyReader, new PgExecutiveSource(pool), new PgConsoleReadSource(pool)) : undefined,
     consoleStatic: config.staffConsole.enabled
       ? { supabaseUrl: config.staffConsole.supabaseUrl!, supabaseAnonKey: config.staffConsole.supabaseAnonKey!, environmentLabel: config.shopify.shopDomain.includes("staging") ? "Staging" : "Live" }
       : undefined,
