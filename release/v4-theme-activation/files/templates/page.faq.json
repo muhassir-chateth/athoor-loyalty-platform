@@ -1,0 +1,190 @@
+{
+  "sections": {
+    "main": {
+      "type": "main-page",
+      "disabled": true,
+      "settings": {
+        "page_full_width": false,
+        "page_full_width_spacing": false,
+        "padding_top": 24,
+        "padding_bottom": 0
+      }
+    },
+    "dac594f5-6f42-441b-b718-a5640c6f4896": {
+      "type": "collapsible-content",
+      "blocks": {
+        "faq-block-1": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "What is your return policy?",
+            "icon": "none",
+            "row_content": "<p>You can return unopened, unused fragrances within 30 days of delivery. Start a return from your account (Orders → Request return) or email <a href=\"mailto:info@myathoorlondon.co.uk\">info@myathoorlondon.co.uk</a> with your order number. For orders placed from [publication date], you pay change-of-mind return postage, by Royal Mail tracked from a Post Office counter; perfume cannot be sent by locker or courier drop-off. If an item is faulty, damaged, leaking or incorrect, contact us (a photo helps, where you can) and we cover the cost. Please do not post a leaking bottle. Refunds go to your original payment method, normally within 5–7 working days of receiving the return. Your statutory rights are not affected. <a href=\"/policies/refund-policy\">Full returns policy</a>.</p>",
+            "page": ""
+          }
+        },
+        "faq-block-2": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "How do I track my order?",
+            "icon": "none",
+            "row_content": "<p>Once your order has been dispatched, you will receive a shipping confirmation email with a tracking number. You can use this to track your parcel directly on the courier's website. You can also log in to your My Athoor account and view your order status under <em>Orders</em>.</p>",
+            "page": ""
+          }
+        },
+        "faq-block-3": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "How long does delivery take?",
+            "icon": "none",
+            "row_content": "<p>Every order is gift-wrapped and sent by tracked UK delivery. Standard delivery is £2.99, and complimentary on orders of £60 or more. It usually arrives 2–4 working days after dispatch. We currently deliver to UK addresses only.</p>",
+            "page": ""
+          }
+        },
+        "faq-block-4": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "Are your fragrances tested on animals?",
+            "icon": "none",
+            "row_content": "<p>No. My Athoor London is proudly cruelty-free. None of our fragrances or ingredients are tested on animals at any stage of production. We are committed to ethical, responsible sourcing across our entire range.</p>",
+            "page": ""
+          }
+        },
+        "faq-block-5": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "When will I receive my refund?",
+            "icon": "none",
+            "row_content": "<p>Once we have received and inspected your returned item, your refund will be processed within 5–7 business days. You will receive a confirmation email when the refund has been issued. Please allow additional time for your bank to process the payment.</p>",
+            "page": ""
+          }
+        },
+        "faq-block-6": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "What payment methods do you accept?",
+            "icon": "none",
+            "row_content": "<p>We accept all major credit and debit cards (Visa, Mastercard, American Express), Apple Pay, Google Pay, and PayPal. All transactions are secured and encrypted. We do not store your payment details.</p>",
+            "page": ""
+          }
+        },
+        "faq-block-7": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "How does the Athoor Privilege work?",
+            "icon": "none",
+            "row_content": "<p>Membership is complimentary. Every fragrance earns its own points: a bottle of Identity earns 50 points, Old Money and Gissah D&rsquo;Aura 40 each, and our two- and three-bottle sets and The House Collection earn their own amounts. 20 points are worth £1. Your circle multiplies purchase points: Silver 1.2&times; from £300, Gold 1.4&times; from £750 and VIP Royal 1.6&times; from £1,500 spent with us.</p>",
+            "page": ""
+          }
+        },
+        "faq-block-8": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "How do I change my account email address?",
+            "icon": "none",
+            "row_content": "<p>Log in to your account and navigate to <em>My Athoor &rarr; Settings</em>. From there you can update your email address, password, and personal details. If you experience any issues, contact us at info@myathoorlondon.co.uk and we will update it for you within 24 hours.</p>",
+            "page": ""
+          }
+        },
+        "faq-block-9": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "How can I get support?",
+            "icon": "none",
+            "row_content": "<p>Our customer care team is available Monday to Friday, 9am–5pm GMT. You can reach us by email at info@myathoorlondon.co.uk, by phone on 01952 948676, or via the live chat on our website. We aim to respond to all enquiries within 24 hours.</p>",
+            "page": ""
+          }
+        },
+        "v4-faq-redeem": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "How do I use my points?",
+            "icon": "none",
+            "row_content": "<p>At 100 points you can reveal a £5 code, and at 200 points a £10 code, in <em>My Athoor &rarr; Rewards</em>. The £5 code applies to £45 or more of full-price single bottles, the £10 code to £90 or more. One reward per order; rewards do not combine with other offers, and complimentary delivery still applies.</p>",
+            "page": ""
+          }
+        },
+        "v4-faq-pending": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "When do my points become available?",
+            "icon": "none",
+            "row_content": "<p>Points appear as pending when your order is paid and become available 30 days after it is delivered, once the return window has passed.</p>",
+            "page": ""
+          }
+        },
+        "v4-faq-offers": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "Do orders with a welcome or other offer earn points?",
+            "icon": "none",
+            "row_content": "<p>Orders using an offer such as the welcome offer count towards your circle but do not earn points. Orders using an Athoor Privilege reward earn points on the amount you pay.</p>",
+            "page": ""
+          }
+        },
+        "v4-faq-returns": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "What happens to my points if I return an item?",
+            "icon": "none",
+            "row_content": "<p>Points for returned or cancelled items are removed, and any points you spent on them are returned to your account. Returned items do not count towards your circle.</p>",
+            "page": ""
+          }
+        },
+        "v4-faq-earlier": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "What happens to points from the previous programme?",
+            "icon": "none",
+            "row_content": "<p>They are kept separately and keep their original rewards &mdash; 100 points for £5, 250 for £15, 500 for £35 and 1,000 for £75. They are never converted or reduced.</p>",
+            "page": ""
+          }
+        },
+        "v4-faq-referral": {
+          "type": "collapsible_row",
+          "settings": {
+            "heading": "How do referrals work?",
+            "icon": "none",
+            "row_content": "<p>Share your code from <em>My Athoor</em>. Your friend receives our welcome privilege, and when their first order of £38 or more has been delivered and kept beyond 30 days, you receive 50 points.</p>",
+            "page": ""
+          }
+        }
+      },
+      "block_order": [
+        "faq-block-1",
+        "faq-block-2",
+        "faq-block-3",
+        "faq-block-4",
+        "faq-block-5",
+        "faq-block-6",
+        "faq-block-7",
+        "v4-faq-redeem",
+        "v4-faq-pending",
+        "v4-faq-offers",
+        "v4-faq-returns",
+        "v4-faq-earlier",
+        "v4-faq-referral",
+        "faq-block-8",
+        "faq-block-9"
+      ],
+      "settings": {
+        "caption": "Got a question?",
+        "heading": "How can we help",
+        "heading_size": "h1",
+        "heading_alignment": "center",
+        "layout": "none",
+        "color_scheme": "background-1",
+        "container_color_scheme": "accent-1",
+        "open_first_collapsible_row": true,
+        "image": "shopify://shop_images/instagram-image_2139ede2-03e3-4e28-8e17-f39093b9ebd8.jpg",
+        "image_ratio": "adapt",
+        "desktop_layout": "image_first",
+        "padding_top": 100,
+        "padding_bottom": 100
+      }
+    }
+  },
+  "order": [
+    "main",
+    "dac594f5-6f42-441b-b718-a5640c6f4896"
+  ]
+}

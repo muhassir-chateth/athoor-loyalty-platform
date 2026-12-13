@@ -35,6 +35,8 @@ import { requireCustomerScope } from "../auth/customerScope.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { QueryResultRow } from "pg";
 import { computeSpendableBalance } from "../ledger/balance.js";
+import { isV4Active, legacyPool } from "../privilege/ruleVersion.js";
+import { tierFromLegacy, tiers as V4_TIERS } from "../privilege/policy.js";
 import type { Queryable } from "../ledger/repository.js";
 import { REWARD_CATALOG, type Reward } from "../rewards/catalog.js";
 import { buildTierSummary, type Tier, type TierRuleSet } from "../tier/tier.js";
@@ -369,7 +371,11 @@ export class PgCustomerBalanceSource implements CustomerBalanceSource {
     if (!row) {
       return null;
     }
-    const spendableBalance = await computeSpendableBalance(customerId, this.db, asOf);
+    // Under THE ATHOOR PRIVILEGE V4.0 this endpoint serves the EARLIER programme
+    // (legacy rewards 100/250/500/1000 for legacy points, D-2). Its eligibility must
+    // therefore count legacy lots only; V4 points are served by GET /v1/privilege.
+    // Under the legacy rules legacyPool() is undefined, so nothing changes.
+    const spendableBalance = await computeSpendableBalance(customerId, this.db, asOf, legacyPool());
     const expiringSoon = await this.loadExpiringSoon(customerId, asOf);
     return {
       lifetimeSpendGBP: parseSpendColumn(row.lifetime_spend_gbp),
@@ -471,6 +477,18 @@ export function registerBalanceRoute(app: FastifyInstance, opts: BalanceRouteOpt
       }
     }
 
-    return buildBalanceSummary(snapshot, tierRules, benefits);
+    const summary = buildBalanceSummary(snapshot, tierRules, benefits);
+    return isV4Active() ? withV4Multiplier(summary) : summary;
   });
+}
+
+/**
+ * Under V4 the tier multiplier shown to members is the V4 one (Bronze 1×, Silver
+ * 1.2×, Gold 1.4×, VIP Royal 1.6×; V4 §9). Thresholds are identical, so the tier
+ * itself is unchanged. Exported for tests.
+ */
+export function withV4Multiplier(summary: BalanceSummary): BalanceSummary {
+  const v4Tier = tierFromLegacy[String(summary.tier).toLowerCase()];
+  if (!v4Tier) return summary;
+  return { ...summary, tierMultiplier: V4_TIERS[v4Tier].fifths / 5 };
 }

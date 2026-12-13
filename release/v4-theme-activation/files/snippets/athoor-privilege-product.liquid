@@ -1,0 +1,105 @@
+{%- comment -%}
+  THE ATHOOR PRIVILEGE V4.0 — product earnings line (owner specification v4.0 §4, §6).
+  Usage: {% render 'athoor-privilege-product', product: product %}
+  Shows the selected variant's product-specific points at the member's circle
+  (Bronze for guests) and their future reward value (20 points = £1). Variants
+  without a configured rule (samples, gift cards, The Collection pending
+  decision) show nothing. A marked-down variant shows nothing, because it earns 0.
+{%- endcomment -%}
+{%- liquid
+  assign t = customer.metafields.loyalty.tier.value | default: 'bronze' | downcase
+  case t
+    when 'silver'
+      assign fifths = 6
+      assign tname = 'Silver'
+    when 'gold'
+      assign fifths = 7
+      assign tname = 'Gold'
+    when 'royal_vip', 'royal vip', 'vip royal'
+      assign fifths = 8
+      assign tname = 'VIP Royal'
+    else
+      assign fifths = 5
+      assign tname = 'Bronze'
+  endcase
+  assign selected = product.selected_or_first_available_variant
+-%}
+<p class="apv4-earn" data-apv4-earn{% unless customer %} data-guest{% endunless %} hidden>
+  <span class="apv4-earn__pts" data-apv4-earn-text></span>
+</p>
+<script type="application/json" data-apv4-earn-rules>
+{
+  "fifths": {{ fifths }},
+  "tier": {{ tname | json }},
+  "member": {% if customer %}true{% else %}false{% endif %},
+  "selected": {{ selected.id | json }},
+  "variants": {
+    {%- for v in product.variants -%}
+      {%- liquid
+        assign pts = 0
+        case v.sku
+          when 'MAL-IDE-50ML'
+            if v.price == 5000
+              assign pts = 50
+            endif
+          when 'MAL-IDE-50ML-X2'
+            if v.price == 7999
+              assign pts = 60
+            endif
+          when 'MAL-IDE-50ML-X3'
+            if v.price == 11499
+              assign pts = 80
+            endif
+          when 'MAL-OLM-50ML', 'MAL-GDA-50ML'
+            if v.price == 4500
+              assign pts = 40
+            endif
+          when 'MAL-OLM-50ML-X2', 'MAL-GDA-50ML-X2'
+            if v.price == 7250
+              assign pts = 50
+            endif
+          when 'MAL-OLM-50ML-X3', 'MAL-GDA-50ML-X3'
+            if v.price == 10499
+              assign pts = 60
+            endif
+          when 'MAL-HOUSE-3X50ML'
+            if v.price == 10999
+              assign pts = 60
+            endif
+          when 'MAL-COMBO-3X50ML'
+            if v.price == 11000
+              assign pts = 60
+            endif
+        endcase
+        if v.compare_at_price > v.price
+          assign pts = 0
+        endif
+      -%}
+      {{ v.id | json }}: {{ pts | times: fifths | divided_by: 5 }}{% unless forloop.last %},{% endunless %}
+    {%- endfor -%}
+  }
+}
+</script>
+<style>
+  .apv4-earn{margin:10px 0 0;font-size:12.5px;line-height:1.5;color:#6b655c;letter-spacing:.01em}
+  .apv4-earn__pts::before{content:"";display:inline-block;width:6px;height:6px;margin:0 8px 1px 0;border:1px solid #b8960c;border-radius:50%;vertical-align:middle}
+</style>
+<script>
+  (function () {
+    var host = document.currentScript.previousElementSibling.previousElementSibling;
+    var el = host.previousElementSibling;
+    var rules = JSON.parse(host.textContent);
+    var gbp = function (p) { return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(p / 100); };
+    function show(id) {
+      var pts = rules.variants[String(id)] || 0;
+      if (!pts) { el.hidden = true; return; }
+      el.querySelector('[data-apv4-earn-text]').textContent = 'Earn ' + pts + ' points · worth ' + gbp(pts * 5) + ' towards a future reward' + (rules.member ? ' at your ' + rules.tier + ' rate' : '');
+      el.hidden = false;
+    }
+    show(rules.selected);
+    document.addEventListener('change', function (e) {
+      var form = e.target.closest('product-info, .product, form') || document;
+      setTimeout(function () { var input = (form.querySelector ? form : document).querySelector('form[action*="/cart/add"] input[name="id"]') || document.querySelector('form[action*="/cart/add"] input[name="id"]'); if (input) show(input.value); }, 60);
+    });
+  })();
+</script>

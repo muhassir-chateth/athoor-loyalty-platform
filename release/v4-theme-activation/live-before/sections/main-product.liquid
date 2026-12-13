@@ -1,0 +1,2672 @@
+{%- liquid
+  assign athoor_story_preview = false
+  if section.settings.editorial_story
+    if product.handle == 'identity' or product.handle == 'old-money' or product.handle == 'gissah-d-aura'
+      assign athoor_story_preview = true
+    endif
+  endif
+-%}
+{%- capture athoor_display_description -%}
+  {%- if athoor_story_preview -%}
+    {{- product.description | split: '<p>' | first -}}
+    {%- if product.description contains '<ul>' -%}
+      <ul>{{ product.description | split: '<ul>' | last | split: '</ul>' | first }}</ul>
+    {%- endif -%}
+    {%- if product.description contains '<p>Not sure?' -%}
+      <p>Not sure?{{ product.description | split: '<p>Not sure?' | last | split: '</p>' | first }}</p>
+    {%- endif -%}
+    {%- if product.description contains '<h3>Frequently Asked</h3>' -%}
+      <h3>Frequently Asked</h3>{{ product.description | split: '<h3>Frequently Asked</h3>' | last | replace: ']]>', '' | replace: ']]&gt;', '' }}
+    {%- endif -%}
+  {%- else -%}{{- product.description -}}{%- endif -%}
+{%- endcapture -%}
+{%- if athoor_story_preview -%}<style>#MainProduct-{{ section.id }} .athoor-desktop-tasting-notes{display:none!important}.athoor-fragrance-accordion .athoor-accords-guide{max-width:620px;margin:8px auto 20px}.athoor-fragrance-accordion .athoor-accords-guide img{display:block;width:100%;height:auto;max-height:none;object-fit:contain;border-radius:0;margin:0}</style>{%- endif -%}
+
+{%- if athoor_story_preview -%}
+<style>
+#MainProduct-{{ section.id }} .athoor-fragrance-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;margin:0 0 12px;background:#dedbd3;border:1px solid #dedbd3;text-align:center}
+#MainProduct-{{ section.id }} .athoor-fragrance-columns > div{min-width:0;padding:16px 12px;background:#f4f0e9}
+#MainProduct-{{ section.id }} .athoor-fragrance-columns dt{margin:0 0 8px;font-family:var(--font-body-family);font-size:10px;font-weight:600;line-height:1.4;letter-spacing:.1em;text-transform:uppercase;color:#766314}
+#MainProduct-{{ section.id }} .athoor-fragrance-columns dd{margin:0;font-family:var(--font-heading-family);font-size:16px;font-weight:400;line-height:1.4;letter-spacing:normal;color:#1a1a1a;overflow-wrap:break-word}
+@media(min-width:1000px){#MainProduct-{{ section.id }} .athoor-fragrance-columns{grid-template-columns:repeat(4,minmax(0,1fr))}}
+</style>
+{%- endif -%}
+<section id="MainProduct-{{ section.id }}" >
+ <div class="{% if section.settings.page_full_width %} page-full-width {% else %} page-width {% endif %} {% if section.settings.page_full_width_spacing %} page-full-width_spacing {% endif %}section-{{ section.id }}-padding isolate">
+  <div class="row">
+  {{ 'section-main-product.css' | asset_url | stylesheet_tag }}
+  {{ 'component-accordion.css' | asset_url | stylesheet_tag }}
+  {{ 'component-price.css' | asset_url | stylesheet_tag }}
+  {{ 'component-rte.css' | asset_url | stylesheet_tag }}
+  {{ 'component-slider.css' | asset_url | stylesheet_tag }}
+  {{ 'component-rating.css' | asset_url | stylesheet_tag }}
+  {{ 'component-loading-overlay.css' | asset_url | stylesheet_tag }}
+  {{ 'component-deferred-media.css' | asset_url | stylesheet_tag }}
+  {{ 'product-detail-page.css' | asset_url | stylesheet_tag }}
+
+  {%- style -%}
+  .section-{{ section.id }}-padding {
+  padding-top: {{ section.settings.padding_top | times: 0.75 | round: 0 }}px;
+  padding-bottom: {{ section.settings.padding_bottom | times: 0.75 | round: 0 }}px;
+  }
+
+  @media screen and (min-width: 750px) {
+  .section-{{ section.id }}-padding {
+  padding-top: {{ section.settings.padding_top }}px;
+  padding-bottom: {{ section.settings.padding_bottom }}px;
+    
+  }
+  }
+  
+  .product__info-wrapper .dT_VProdWishList a.add-wishlist:before { content:"{{ 'products.wishlist.addToWishList' | t }}"; position:absolute; }
+  .product__info-wrapper .dT_VProdWishList a.add-wishlist.adding:before { content:"{{ 'products.wishlist.addingWihlist' | t }}"; opacity:0;}
+  .product__info-wrapper .dT_VProdWishList a.add-wishlist.added:before { content:"{{ 'products.wishlist.viewMyWishList' | t }}"; }
+  .product__info-wrapper .dT_VProdWishList  a.dt-sc-btn.add-wishlist {    display: block;    }
+{%- endstyle -%}
+
+  <script src="{{ 'product-form.js' | asset_url }}" defer="defer"></script>
+
+  {%- assign first_3d_model = product.media | where: "media_type", "model" | first -%}
+  {%- if first_3d_model -%}
+  {{ 'component-product-model.css' | asset_url | stylesheet_tag }}
+  <link id="ModelViewerStyle" rel="stylesheet" href="https://cdn.shopify.com/shopifycloud/model-viewer-ui/assets/v1.0/model-viewer-ui.css" media="print" onload="this.media='all'">
+  <link id="ModelViewerOverride" rel="stylesheet" href="{{ 'component-model-viewer-ui.css' | asset_url }}" media="print" onload="this.media='all'">
+  {%- endif -%}
+
+  <div class="product product--{{ section.settings.media_size }} product--{{ section.settings.gallery_layout }} grid grid--1-col {% if product.media.size > 0 %}grid--2-col-tablet{% else %}product--no-media{% endif %} ">
+    <div class="grid__item product__media-wrapper">
+      <media-gallery id="MediaGallery-{{ section.id }}" role="region" {% if section.settings.enable_sticky_info %}class="product__media-gallery"{% endif %} aria-label="{{ 'products.product.media.gallery_viewer' | t }}" data-desktop-layout="{{ section.settings.gallery_layout }}">
+        <div id="GalleryStatus-{{ section.id }}" class="visually-hidden" role="status"></div>
+        <slider-component id="GalleryViewer-{{ section.id }}" class="slider-mobile-gutter">
+          <a class="skip-to-content-link button visually-hidden quick-add-hidden" href="#ProductInfo-{{ section.id }}">
+            {{ "accessibility.skip_to_product_info" | t }}
+          </a>
+          <ul id="Slider-Gallery-{{ section.id }}" class="product__media-list contains-media grid grid--peek list-unstyled slider slider--mobile" role="list">
+            {%- liquid
+              assign variant_images = product.images | where: 'attached_to_variant?', true | map: 'src'
+              assign media_count = product.media.size
+              if section.settings.hide_variants
+                assign media_count = media_count | minus: variant_images.size | plus: 1
+              endif
+
+              if section.settings.media_size == 'large'
+                assign media_width = 0.65
+              elsif section.settings.media_size == 'medium'
+                assign media_width = 0.55
+              elsif section.settings.media_size == 'small'
+                assign media_width = 0.45
+              endif
+            -%}
+            {%- if product.selected_or_first_available_variant.featured_media != null -%}
+            {%- assign featured_media = product.selected_or_first_available_variant.featured_media -%}
+            {%- comment -%}Skip automation-only images; use portrait PNG for fragrance products{%- endcomment -%}
+            {%- if product.handle == 'gissah-d-aura' or product.handle == 'old-money' or product.handle == 'identity' -%}
+              {%- assign portrait_src = product.images[1].src -%}
+              {%- for m in product.media -%}
+                {%- if m.src == portrait_src -%}
+                  {%- assign featured_media = m -%}
+                  {%- break -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endif -%}
+            {%- comment -%}Skip if this is an automation-only image{%- endcomment -%}
+            {%- if featured_media.alt == 'automation-only' -%}
+              {%- for m in product.media -%}
+                {%- if m.alt != 'automation-only' -%}
+                  {%- assign featured_media = m -%}
+                  {%- break -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endif -%}
+            <li id="Slide-{{ section.id }}-{{ featured_media.id }}" class="product__media-item grid__item slider__slide is-active{% if featured_media.media_type != 'image' %} product__media-item--full{% endif %}{% if section.settings.hide_variants and variant_images contains featured_media.src %} product__media-item--variant{% endif %}" data-media-id="{{ section.id }}-{{ featured_media.id }}">
+              {%- assign media_position = 1 -%}
+              {% render 'product-thumbnail', media: featured_media, position: media_position, loop: section.settings.enable_video_looping, modal_id: section.id, xr_button: true, media_width: media_width, lazy_load: false %}
+            </li>
+            {%- endif -%}
+            {%- for media in product.media -%}
+            {%- if media.alt == 'automation-only' -%}{%- continue -%}{%- endif -%}
+            {%- unless media.id == product.selected_or_first_available_variant.featured_media.id -%}
+            <li id="Slide-{{ section.id }}-{{ media.id }}" class="product__media-item grid__item slider__slide{% if product.selected_or_first_available_variant.featured_media == null and forloop.index == 1 %} is-active{% endif %}{% if media.media_type != 'image' %} product__media-item--full{% endif %}{% if section.settings.hide_variants and variant_images contains media.src %} product__media-item--variant{% endif %}" data-media-id="{{ section.id }}-{{ media.id }}">
+              {%- assign media_position = media_position | default: 0 | plus: 1 -%}
+              {% render 'product-thumbnail', media: media, position: media_position, loop: section.settings.enable_video_looping, modal_id: section.id, xr_button: true, media_width: media_width, lazy_load: true %}
+            </li>
+            {%- endunless -%}
+            {%- endfor -%}
+          </ul>
+          <div class="slider-buttons no-js-hidden quick-add-hidden{% if media_count < 2 or section.settings.mobile_thumbnails == 'show' %} small-hide{% endif %}">
+            <button type="button" class="slider-button slider-button--prev" name="previous" aria-label="{{ 'general.slider.previous_slide' | t }}">{% render 'icon-caret' %}</button>
+            <div class="slider-counter caption">
+              <span class="slider-counter--current">1</span>
+              <span aria-hidden="true"> / </span>
+              <span class="visually-hidden">{{ 'general.slider.of' | t }}</span>
+              <span class="slider-counter--total">{{ media_count }}</span>
+            </div>
+            <button type="button" class="slider-button slider-button--next" name="next" aria-label="{{ 'general.slider.next_slide' | t }}">{% render 'icon-caret' %}</button>
+          </div>
+        </slider-component>
+        {%- if first_3d_model -%}
+        <button
+                class="button button--full-width product__xr-button"
+                type="button"
+                aria-label="{{ 'products.product.xr_button_label' | t }}"
+                data-shopify-xr
+                data-shopify-model3d-id="{{ first_3d_model.id }}"
+                data-shopify-title="{{ product.title | escape }}"
+                data-shopify-xr-hidden
+                >
+          {% render 'icon-3d-model' %}
+          {{ 'products.product.xr_button' | t }}
+        </button>
+        {%- endif -%}
+        {%- if media_count > 1 and section.settings.gallery_layout != 'stacked' or section.settings.mobile_thumbnails == 'show' -%}
+        <slider-component id="GalleryThumbnails-{{ section.id }}" class="thumbnail-slider slider-mobile-gutter quick-add-hidden{% if section.settings.mobile_thumbnails == 'hide' %} small-hide{% endif %}{% if media_count <= 3 %} thumbnail-slider--no-slide{% endif %}">
+          <button type="button" class="slider-button slider-button--prev{% if media_count <= 3 %} small-hide{% endif %}{% if media_count <= 4 %} medium-hide large-up-hide{% endif %}" name="previous" aria-label="{{ 'general.slider.previous_slide' | t }}" aria-controls="GalleryThumbnails-{{ section.id }}" data-step="3">{% render 'icon-caret' %}</button>
+          <ul id="Slider-Thumbnails-{{ section.id }}" class="thumbnail-list list-unstyled slider slider--mobile{% if section.settings.gallery_layout == 'thumbnail_slider' %} slider--tablet-up{% endif %}">
+            {%- if featured_media != null -%}
+            {%- liquid
+                  capture media_index
+                    if featured_media.media_type == 'model'
+                      increment model_index
+                    elsif featured_media.media_type == 'video' or featured_media.media_type == 'external_video'
+                      increment video_index
+                    elsif featured_media.media_type == 'image'
+                      increment image_index
+                    endif
+                  endcapture
+                  assign media_index = media_index | plus: 1
+                -%}
+            <li id="Slide-Thumbnails-{{ section.id }}-0" class="thumbnail-list__item slider__slide{% if section.settings.hide_variants and variant_images contains featured_media.src %} thumbnail-list_item--variant{% endif %}" data-target="{{ section.id }}-{{ featured_media.id }}" data-media-position="{{ media_index }}">
+              <button class="thumbnail global-media-settings global-media-settings--no-shadow {% if featured_media.preview_image.aspect_ratio > 1 %}thumbnail--wide{% else %}thumbnail--narrow{% endif %}"
+                      aria-label="{%- if featured_media.media_type == 'image' -%}{{ 'products.product.media.load_image' | t: index: media_index }}{%- elsif featured_media.media_type == 'model' -%}{{ 'products.product.media.load_model' | t: index: media_index }}{%- elsif featured_media.media_type == 'video' or featured_media.media_type == 'external_video' -%}{{ 'products.product.media.load_video' | t: index: media_index }}{%- endif -%}"
+                      aria-current="true"
+                      aria-controls="GalleryViewer-{{ section.id }}"
+                      aria-describedby="Thumbnail-{{ section.id }}-0"
+                      >
+                <img id="Thumbnail-{{ section.id }}-0" srcset="{% if featured_media.preview_image.width > 54 %}{{ featured_media.preview_image | image_url: width: 54 }} 54w,{% endif %}
+                                                               {% if featured_media.preview_image.width > 74 %}{{ featured_media.preview_image | image_url: width: 74 }} 74w,{% endif %}
+                                                               {% if featured_media.preview_image.width > 104 %}{{ featured_media.preview_image | image_url: width: 104 }} 104w,{% endif %}
+                                                               {% if featured_media.preview_image.width > 162 %}{{ featured_media.preview_image | image_url: width: 162 }} 162w,{% endif %}
+                                                               {% if featured_media.preview_image.width > 208 %}{{ featured_media.preview_image | image_url: width: 208 }} 208w,{% endif %}
+                                                               {% if featured_media.preview_image.width > 324 %}{{ featured_media.preview_image | image_url: width: 324 }} 324w,{% endif %}
+                                                               {% if featured_media.preview_image.width > 416 %}{{ featured_media.preview_image | image_url: width: 416 }} 416w,{% endif %}
+                                                               {{ featured_media.preview_image | image_url }} {{ featured_media.preview_image.width }}w"
+                     src="{{ featured_media | image_url: width: 416 }}"
+                     sizes="(min-width: {{ settings.page_width }}px) calc(({{ settings.page_width | minus: 100 | times: media_width | round }}px - 4rem) / 4), (min-width: 990px) calc(({{ media_width | times: 100 }}vw - 4rem) / 4), (min-width: 750px) calc((100vw - 15rem) / 8), calc((100vw - 14rem) / 3)"
+                     alt="{{ featured_media.alt | escape }}"
+                     height="208"
+                     width="208"
+                     loading="lazy"
+                     >
+              </button>
+            </li>
+            {%- endif -%}
+            {%- for media in product.media -%}
+            {%- unless media.id == product.selected_or_first_available_variant.featured_media.id -%}
+            {%- liquid
+                    capture media_index
+                      if media.media_type == 'model'
+                        increment model_index
+                      elsif media.media_type == 'video' or media.media_type == 'external_video'
+                        increment video_index
+                      elsif media.media_type == 'image'
+                        increment image_index
+                      endif
+                    endcapture
+                    assign media_index = media_index | plus: 1
+                  -%}
+            <li id="Slide-Thumbnails-{{ section.id }}-{{ forloop.index }}" class="thumbnail-list__item slider__slide{% if section.settings.hide_variants and variant_images contains media.src %} thumbnail-list_item--variant{% endif %}" data-target="{{ section.id }}-{{ media.id }}"  data-media-position="{{ media_index }}">
+              {%- if media.media_type == 'model' -%}
+              <span class="thumbnail__badge" aria-hidden="true">
+                {%- render 'icon-3d-model' -%}
+              </span>
+              {%- elsif media.media_type == 'video' or media.media_type == 'external_video' -%}
+              <span class="thumbnail__badge" aria-hidden="true">
+                {%- render 'icon-play' -%}
+              </span>
+              {%- endif -%}
+              <button class="thumbnail global-media-settings global-media-settings--no-shadow {% if media.preview_image.aspect_ratio > 1 %}thumbnail--wide{% else %}thumbnail--narrow{% endif %}"
+                      aria-label="{%- if media.media_type == 'image' -%}{{ 'products.product.media.load_image' | t: index: media_index }}{%- elsif media.media_type == 'model' -%}{{ 'products.product.media.load_model' | t: index: media_index }}{%- elsif media.media_type == 'video' or media.media_type == 'external_video' -%}{{ 'products.product.media.load_video' | t: index: media_index }}{%- endif -%}"
+                      {% if media == product.selected_or_first_available_variant.featured_media or product.selected_or_first_available_variant.featured_media == null and forloop.index == 1 %} aria-current="true"{% endif %}
+                      aria-controls="GalleryViewer-{{ section.id }}"
+                      aria-describedby="Thumbnail-{{ section.id }}-{{ forloop.index }}"
+                      >
+                <img id="Thumbnail-{{ section.id }}-{{ forloop.index }}"
+                     srcset="{% if media.preview_image.width >= 59 %}{{ media.preview_image | image_url: width: 59 }} 59w,{% endif %}
+                             {% if media.preview_image.width >= 118 %}{{ media.preview_image | image_url: width: 118 }} 118w,{% endif %}
+                             {% if media.preview_image.width >= 84 %}{{ media.preview_image | image_url: width: 84 }} 84w,{% endif %}
+                             {% if media.preview_image.width >= 168 %}{{ media.preview_image | image_url: width: 168 }} 168w,{% endif %}
+                             {% if media.preview_image.width >= 130 %}{{ media.preview_image | image_url: width: 130 }} 130w,{% endif %}
+                             {% if media.preview_image.width >= 260 %}{{ media.preview_image | image_url: width: 260 }} 260w{% endif %}"
+                     src="{{ media | image_url: width: 84, height: 84 }}"
+                     sizes="(min-width: 1200px) calc((1200px - 19.5rem) / 12), (min-width: 750px) calc((100vw - 16.5rem) / 8), calc((100vw - 8rem) / 5)"
+                     alt="{{ media.alt | escape }}"
+                     height="200"
+                     width="200"
+                     loading="lazy"
+                     >
+              </button>
+            </li>
+            {%- endunless -%}
+            {%- endfor -%}
+          </ul>
+          <button type="button" class="slider-button slider-button--next{% if media_count <= 3 %} small-hide{% endif %}{% if media_count <= 4 %} medium-hide large-up-hide{% endif %}" name="next" aria-label="{{ 'general.slider.next_slide' | t }}" aria-controls="GalleryThumbnails-{{ section.id }}" data-step="3">{% render 'icon-caret' %}</button>
+        </slider-component>
+        {%- endif -%}
+      </media-gallery>
+    </div>
+    <div class="product__info-wrapper grid__item{% if settings.page_width > 1400 and section.settings.media_size == "small" %} product__info-wrapper--extra-padding{% endif %}">
+      <div id="ProductInfo-{{ section.id }}" class="product__info-container{% if section.settings.enable_sticky_info %} product__info-container--sticky{% endif %}">
+        {%- assign product_form_id = 'product-form-' | append: section.id -%}
+
+        {%- for block in section.blocks -%}
+        {%- case block.type -%}
+        {%- when '@app' -%}
+        {% render block %}
+        {%- when 'text' -%}
+        <p class="product__text{% if block.settings.text_style == 'uppercase' %} caption-with-letter-spacing{% elsif block.settings.text_style == 'subtitle' %} subtitle{% endif %}" {{ block.shopify_attributes }}>
+          {{- block.settings.text -}}
+        </p>
+        {%- when 'title' -%}
+        <div class="product__title" {{ block.shopify_attributes }}>
+          <h1 class="product__title-h1">{{ product.title | escape }}</h1>
+        </div>
+        {%- if product.handle == 'identity' -%}
+          <p class="athoor-mobile-notes medium-hide large-up-hide">Blueberry · Anise · Cashmere Wood · Amber</p>
+        {%- endif -%}
+        {%- when 'deal' -%}
+        {% render 'deal-snippet', product: product %}
+        {%- when 'price' -%}
+        <div class="no-js-hidden" id="price-{{ section.id }}" role="status" {{ block.shopify_attributes }}>
+          {%- render 'price', product: product, use_variant: true, show_badges: true, price_class: 'price--large' -%}
+        </div>
+        {%- if shop.taxes_included or shop.shipping_policy.body != blank -%}
+        <div class="product__tax caption rte">
+          {%- if shop.taxes_included -%}
+          {{ 'products.product.include_taxes' | t }}
+          {%- endif -%}
+          {%- if shop.shipping_policy.body != blank -%}
+          {{ 'products.product.shipping_policy_html' | t: link: shop.shipping_policy.url }}
+          {%- endif -%}
+        </div>
+        {%- endif -%}
+        <div {{ block.shopify_attributes }}>
+          {%- assign product_form_installment_id = 'product-form-installment-' | append: section.id -%}
+          {%- form 'product', product, id: product_form_installment_id, class: 'installment caption-large' -%}
+          <input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}">
+          {{ form | payment_terms }}
+          {%- if product.handle == 'identity' or product.handle == 'gissah-d-aura' or product.handle == 'old-money' or product.handle == 'house-collection-gift-set' -%}
+          <p class="athoor-mobile-payment medium-hide large-up-hide">We accept <strong>Klarna</strong> <span aria-hidden="true">|</span> <strong>PayPal</strong> <span aria-hidden="true">|</span> <strong>Shop Pay</strong>{% if product.selected_or_first_available_variant.price >= 5000 %} <span>(Pay in 3 × {{ product.selected_or_first_available_variant.price | divided_by: 3.0 | money }})</span>{%- endif -%}</p>
+          {%- endif -%}
+          {%- endform -%}
+        </div>
+
+        {%- when 'custom_liquid' -%}
+        {{ block.settings.custom_liquid }}
+        {%- endcase -%}
+        {%- endfor -%} 
+
+       
+
+        {%- for block in section.blocks -%}
+        {%- case block.type -%}          
+{% comment %}         {%- when 'quantity_selector' -%}
+        <div class="product-form__input product-form__quantity{% if settings.inputs_shadow_vertical_offset != 0 and settings.inputs_shadow_vertical_offset < 0 %} product-form__quantity-top{% endif %}" {{ block.shopify_attributes }}>
+          <label class="form__label" for="Quantity-{{ section.id }}">
+            {{ 'products.product.quantity.label' | t }}
+          </label>
+
+          <quantity-input class="quantity">
+            <button class="quantity__button no-js-hidden" name="minus" type="button">
+              <span class="visually-hidden">{{ 'products.product.quantity.decrease' | t: product: product.title | escape }}</span>
+              {% render 'icon-minus' %}
+            </button>
+            <input class="quantity__input"
+                   type="number"
+                   name="quantity"
+                   id="Quantity-{{ section.id }}"
+                   min="1"
+                   value="1"
+                   form="{{ product_form_id }}"
+                   >
+            <button class="quantity__button no-js-hidden" name="plus" type="button">
+              <span class="visually-hidden">{{ 'products.product.quantity.increase' | t: product: product.title | escape }}</span>
+              {% render 'icon-plus' %}
+            </button>
+          </quantity-input>
+        </div> {% endcomment %}
+          
+           {%- when 'popup' -%}
+        <modal-opener class="product-popup-modal__opener no-js-hidden quick-add-hidden" data-modal="#PopupModal-{{ block.id }}" {{ block.shopify_attributes }}>
+          <button id="ProductPopup-{{ block.id }}" class="product-popup-modal__button link" type="button" aria-haspopup="dialog">{{ block.settings.text | default: block.settings.page.title }}</button>
+        </modal-opener>
+        <a href="{{ block.settings.page.url }}" class="product-popup-modal__button link no-js">{{ block.settings.text }}</a>
+         {% assign popups = section.blocks | where: "type", "popup" %}
+    {%- for block in popups -%}
+    <modal-dialog id="PopupModal-{{ block.id }}" class="product-popup-modal" {{ block.shopify_attributes }}>
+      <div role="dialog" aria-label="{{ block.settings.text }}" aria-modal="true" class="product-popup-modal__content" tabindex="-1">
+        <button id="ModalClose-{{ block.id }}" type="button" class="product-popup-modal__toggle" aria-label="{{ 'accessibility.close' | t }}">{% render 'icon-close' %}</button>
+        <div class="product-popup-modal__content-info">
+          <h1 class="h2">{{ block.settings.page.title }}</h1>
+          {{ block.settings.page.content }}
+        </div>
+      </div>
+    </modal-dialog>
+    {%- endfor -%}  
+       
+        {%- when 'share' -%}
+        <share-button id="Share-{{ section.id }}" class="share-button quick-add-hidden" {{ block.shopify_attributes }}>
+          <button class="share-button__button hidden">
+            {% render 'icon-share' %}
+            {{ block.settings.share_label | escape }}
+          </button>
+          <details id="Details-{{ block.id }}-{{ section.id }}">
+            <summary class="share-button__button">
+              {% render 'icon-share' %}
+              {{ block.settings.share_label | escape }}
+            </summary>
+            <div id="Product-share-{{ section.id }}" class="share-button__fallback motion-reduce">
+              <div class="field">
+                <span id="ShareMessage-{{ section.id }}" class="share-button__message hidden" role="status">
+                </span>
+                <input type="text"
+                       class="field__input"
+                       id="url"
+                       value="{{ product.selected_variant.url | default: product.url | prepend: request.origin }}"
+                       placeholder="{{ 'general.share.share_url' | t }}"
+                       onclick="this.select();"
+                       readonly
+                       >
+                <label class="field__label" for="url">{{ 'general.share.share_url' | t }}</label>
+              </div>
+              <button class="share-button__close hidden no-js-hidden">
+                {% render 'icon-close' %}
+                <span class="visually-hidden">{{ 'general.share.close' | t }}</span>
+              </button>
+              <button class="share-button__copy no-js-hidden">
+                {% render 'icon-clipboard' %}
+                <span class="visually-hidden">{{ 'general.share.copy_to_clipboard' | t }}</span>
+              </button>
+            </div>
+          </details>
+        </share-button>
+           {%- for block in section.blocks -%}
+        {%- case block.type -%}     
+        {%- when 'description' -%}
+        {% if section.settings.tab-position == "top-right" %}
+        <div class="product__accordion accordion" {{ block.shopify_attributes }}>
+          <details>
+            <summary>
+              <div class="summary__title 1">
+                {% render 'icon-accordion', icon: 'check_mark' %}
+                <h6 class="accordion__title">
+                  {{ 'products.product.description' | t }}
+                </h6>
+              </div>
+              {% render 'icon-caret' %}
+            </summary>
+            <div class="accordion__content rte">
+              {%- if product.description != blank -%}
+              {{ athoor_display_description }}
+              {%- endif -%}
+            </div>
+          </details>
+        </div>
+        {%- endif -%}
+        {%- when 'collapsible_tab' -%}
+        {%- if section.settings.tab-position == "top-right" -%}
+        <div class="product__accordion accordion" {{ block.shopify_attributes }}>
+          <details>
+            <summary>
+              <div class="summary__title">
+                {% render 'icon-accordion', icon: block.settings.icon %}
+                <h6 class="accordion__title">
+                  {{ block.settings.heading | default: block.settings.page.title }}
+                </h6>
+              </div>
+              {% render 'icon-caret' %}
+            </summary>
+            <div class="accordion__content rte">
+              {{ block.settings.content }}
+              {{ block.settings.page.content }}
+            </div>
+          </details>
+        </div>
+        {%- endif -%}
+        {%- endcase -%}
+        {%- endfor -%} 
+
+        <script src="{{ 'share.js' | asset_url }}" defer="defer"></script>
+        {%- when 'variant_picker' -%}
+        {%- unless product.has_only_default_variant -%}
+        {%- if block.settings.picker_type == 'button' -%}
+        {%- comment -%}
+          Athoor: single-option pickers (the Bundle products) render as cards in the
+          same visual language as the Custom Sample Set "Choose your set" control.
+          Multi-option products and Color swatches keep the original pill picker.
+        {%- endcomment -%}
+        {%- liquid
+          assign athoor_vcards = false
+          if product.options.size == 1
+            assign athoor_vcards = true
+          endif
+        -%}
+        <variant-radios class="no-js-hidden" data-section="{{ section.id }}" data-url="{{ product.url }}" {{ block.shopify_attributes }}>
+          {%- if athoor_vcards -%}
+          <style>
+            /* The theme lays the fieldset out as a nowrap flex row, so the
+               legend steals horizontal space from the options and forces them to
+               wrap. Block layout puts the label above the cards, as in the
+               sample-set control. Scoped to card pickers only. */
+            .product-form__input--vcards {
+              display: block;
+            }
+            .product-form__input--vcards .form__label {
+              display: block;
+              width: 100%;
+              font-size: 11px;
+              letter-spacing: 0.14em;
+              text-transform: uppercase;
+              font-weight: 600;
+              color: #1a1a1a;
+              margin: 0 0 12px;
+            }
+            .product-form__input .variant-grp--vcards {
+              display: flex;
+              flex-wrap: wrap;
+              gap: 10px;
+              row-gap: 10px;
+              column-gap: 10px;
+              /* The fieldset is a centring flex container, so the group would
+                 otherwise shrink to its content and force the cards to wrap. */
+              align-self: stretch;
+              width: 100%;
+            }
+            .product-form__input input[type='radio'] + label.athoor-vcard {
+              flex: 1 1 0;
+              min-width: 84px;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              margin: 0;
+              padding: 12px 8px;
+              border: 1px solid #d8d2c8;
+              border-radius: 4px;
+              background: #fff;
+              color: #1a1a1a;
+              font-size: inherit;
+              letter-spacing: normal;
+              box-shadow: none;
+              transition: border-color 0.25s ease, background-color 0.25s ease, color 0.25s ease;
+            }
+            .product-form__input input[type='radio'] + label.athoor-vcard:before {
+              content: none;
+              box-shadow: none;
+            }
+            .athoor-vcard__name {
+              font-size: 12px;
+              font-weight: 600;
+              letter-spacing: 0.04em;
+              text-transform: uppercase;
+              line-height: 1.25;
+            }
+            .athoor-vcard__price {
+              font-size: 13px;
+              margin-top: 4px;
+              opacity: 0.85;
+            }
+            .athoor-vcard__note {
+              font-size: 9px;
+              letter-spacing: 0.1em;
+              text-transform: uppercase;
+              margin-top: 3px;
+              color: #8a6f06;
+            }
+            /* Override the theme's pill hover, which inverts colours. */
+            .product-form__input input[type='radio']:hover + label.athoor-vcard {
+              background: #fff;
+              color: #1a1a1a;
+              border-color: #1a1a1a;
+            }
+            .product-form__input input[type='radio']:checked + label.athoor-vcard,
+            .product-form__input input[type='radio']:checked:hover + label.athoor-vcard {
+              background: #1a1a1a;
+              border-color: #1a1a1a;
+              color: #fff;
+            }
+            .product-form__input input[type='radio']:checked + label.athoor-vcard .athoor-vcard__note {
+              color: #d4af37;
+            }
+            .product-form__input input[type='radio']:focus-visible + label.athoor-vcard {
+              outline: 2px solid #1a1a1a;
+              outline-offset: 2px;
+            }
+            .product-form__input input[type='radio'] + label.athoor-vcard.is-unavailable {
+              opacity: 0.45;
+            }
+            .product-form__input input[type='radio'] + label.athoor-vcard.is-unavailable .athoor-vcard__price {
+              text-decoration: line-through;
+            }
+            /* At 320px the info column leaves ~267px, so the cards need a
+               smaller floor to stay on one row. */
+            @media screen and (max-width: 380px) {
+              .product-form__input .variant-grp--vcards { gap: 8px; column-gap: 8px; row-gap: 8px; }
+              .product-form__input input[type='radio'] + label.athoor-vcard { padding: 10px 5px; min-width: 72px; }
+              .athoor-vcard__name { font-size: 11px; }
+              .athoor-vcard__price { font-size: 12px; }
+              .athoor-vcard__note { font-size: 8px; letter-spacing: 0.08em; }
+            }
+            @media (prefers-reduced-motion: reduce) {
+              .product-form__input input[type='radio'] + label.athoor-vcard { transition: none; }
+            }
+          </style>
+          {%- endif -%}
+          {%- for option in product.options_with_values -%}
+          
+          {%- liquid
+            assign athoor_option_cards = false
+            if athoor_vcards and option.name != 'Color'
+              assign athoor_option_cards = true
+            endif
+          -%}
+          <fieldset class="js product-form__input{% if athoor_option_cards %} product-form__input--vcards{% endif %}">
+            <legend class="form__label">{{ option.name }}</legend>
+            <div class="variant-grp{% if athoor_option_cards %} variant-grp--vcards{% endif %}">
+            {%- for value in option.values -%}
+            <input type="radio" id="{{ section.id }}-{{ option.position }}-{{ forloop.index0 }}"
+                   name="{{ option.name }}"
+                   value="{{ value | escape }}"
+                   form="{{ product_form_id }}"
+                   {% if option.selected_value == value %}checked{% endif %}>                       
+            {% if product.variants[forloop.index0].metafields.custom.color.value and  option.name == 'Color' %}
+            {%- if block.settings.picker_method == 'custom_color' -%}
+            <label for="{{ section.id }}-{{ option.position }}-{{ forloop.index0 }}" class="swatch-variant-color" style="background-color: {{ product.variants[forloop.index0].metafields.custom.color.value }}">			
+            </label>            
+            {%- else -%}
+            <label for="{{ section.id }}-{{ option.position }}-{{ forloop.index0 }}" class="swatch-variant-image" style="background-image: url('{{ product.variants[forloop.index0].image.src | image_url: width: 460 }}');"></label>
+            {%- endif -%}
+            
+            {% elsif athoor_option_cards %}
+            {%- liquid
+              assign v_variant = product.variants | where: 'option1', value | first
+              assign v_parts = value | split: '·'
+              assign v_name = v_parts | first | strip
+              assign v_note = ''
+              if v_parts.size > 1
+                assign v_note = v_parts | last | strip
+              endif
+            -%}
+            <label
+              for="{{ section.id }}-{{ option.position }}-{{ forloop.index0 }}"
+              class="athoor-vcard{% if v_variant and v_variant.available == false %} is-unavailable{% endif %}"
+            >
+              <span class="athoor-vcard__name">{{ v_name }}</span>
+              {%- if v_variant -%}
+                <span class="athoor-vcard__price">{{ v_variant.price | money }}</span>
+              {%- endif -%}
+              {%- if v_note != blank -%}
+                <span class="athoor-vcard__note">{{ v_note }}</span>
+              {%- endif -%}
+            </label>
+            {% else %}
+            <label for="{{ section.id }}-{{ option.position }}-{{ forloop.index0 }}">
+              {{ value }}
+            </label>
+            {% endif %}             
+            {%- endfor -%}
+          </div>
+          </fieldset>
+          {%- endfor -%}
+          <script type="application/json">
+                    {{ product.variants | json }}
+          </script>
+        </variant-radios>
+        {%- else -%}
+        <variant-selects class="no-js-hidden" data-section="{{ section.id }}" data-url="{{ product.url }}" {{ block.shopify_attributes }}>
+          {%- for option in product.options_with_values -%}
+          <div class="product-form__input product-form__input--dropdown">
+            <label class="form__label" for="Option-{{ section.id }}-{{ forloop.index0 }}">
+              {{ option.name }}
+            </label>
+            <div class="select">
+              <select id="Option-{{ section.id }}-{{ forloop.index0 }}"
+                      class="select__select"
+                      name="options[{{ option.name | escape }}]"
+                      form="{{ product_form_id }}"
+                      >
+                {%- for value in option.values -%}
+                <option value="{{ value | escape }}" {% if option.selected_value == value %}selected="selected"{% endif %}>
+                  {{ value }}
+                </option>
+                {%- endfor -%}
+              </select>
+              {% render 'icon-caret' %}
+            </div>
+          </div>
+          {%- endfor -%}
+
+          <script type="application/json">
+                    {{ product.variants | json }}
+          </script>
+        </variant-selects>
+        {%- endif -%}
+        {%- endunless -%}
+        {% unless product.handle == 'house-collection-gift-set' %}{% render 'athoor-signup-offer', product: product %}{% endunless %}
+
+        <noscript class="product-form__noscript-wrapper-{{ section.id }}">
+          <div class="product-form__input{% if product.has_only_default_variant %} hidden{% endif %}">
+            <label class="form__label" for="Variants-{{ section.id }}">{{ 'products.product.product_variants' | t }}</label>
+            <div class="select">
+              <select name="id" id="Variants-{{ section.id }}" class="select__select" form="{{ product_form_id }}">
+                {%- for variant in product.variants -%}
+                <option
+                        {% if variant == product.selected_or_first_available_variant %}selected="selected"{% endif %}
+                        {% if variant.available == false %}disabled{% endif %}
+                        value="{{ variant.id }}"
+                        >
+                  {{ variant.title }}
+                  {%- if variant.available == false %} - {{ 'products.product.sold_out' | t }}{% endif %}
+                        - {{ variant.price | money | strip_html }}
+                </option>
+                {%- endfor -%}
+              </select>
+              {% render 'icon-caret' %}
+            </div>
+          </div>
+        </noscript>
+        {%- when 'buy_buttons' -%}
+        <div {{ block.shopify_attributes }}>
+          <product-form class="product-form">
+            <div class="product-form__error-message-wrapper" role="alert" hidden>
+              <svg aria-hidden="true" focusable="false" role="presentation" class="icon icon-error" viewBox="0 0 13 13">
+                <circle cx="6.5" cy="6.50049" r="5.5" stroke="white" stroke-width="2"/>
+                <circle cx="6.5" cy="6.5" r="5.5" fill="#EB001B" stroke="#EB001B" stroke-width="0.7"/>
+                <path d="M5.87413 3.52832L5.97439 7.57216H7.02713L7.12739 3.52832H5.87413ZM6.50076 9.66091C6.88091 9.66091 7.18169 9.37267 7.18169 9.00504C7.18169 8.63742 6.88091 8.34917 6.50076 8.34917C6.12061 8.34917 5.81982 8.63742 5.81982 9.00504C5.81982 9.37267 6.12061 9.66091 6.50076 9.66091Z" fill="white"/>
+                <path d="M5.87413 3.17832H5.51535L5.52424 3.537L5.6245 7.58083L5.63296 7.92216H5.97439H7.02713H7.36856L7.37702 7.58083L7.47728 3.537L7.48617 3.17832H7.12739H5.87413ZM6.50076 10.0109C7.06121 10.0109 7.5317 9.57872 7.5317 9.00504C7.5317 8.43137 7.06121 7.99918 6.50076 7.99918C5.94031 7.99918 5.46982 8.43137 5.46982 9.00504C5.46982 9.57872 5.94031 10.0109 6.50076 10.0109Z" fill="white" stroke="#EB001B" stroke-width="0.7">
+                  </svg>
+                <span class="product-form__error-message"></span>
+                </div>
+
+              {%- form 'product', product, id: product_form_id, class: 'form', novalidate: 'novalidate', data-type: 'add-to-cart-form' -%}
+              <input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}" disabled>
+              <div class="product-form__buttons">
+                <div class="inline_btn">
+                {%- for block in section.blocks -%}
+                {%- case block.type -%}          
+                {%- when 'quantity_selector' -%}
+                <div class="product-form__input product-form__quantity{% if settings.inputs_shadow_vertical_offset != 0 and settings.inputs_shadow_vertical_offset < 0 %} product-form__quantity-top{% endif %}" {{ block.shopify_attributes }}>
+       
+                  <quantity-input class="quantity">
+                    <button class="quantity__button no-js-hidden" name="minus" type="button">
+                      <span class="visually-hidden">{{ 'products.product.quantity.decrease' | t: product: product.title | escape }}</span>
+                      {% render 'icon-minus' %}
+                    </button>
+                    <input class="quantity__input"
+                           type="number"
+                           name="quantity"
+                           aria-label="{{ 'products.product.quantity.label' | t | escape }}"
+                           id="Quantity-{{ section.id }}"
+                           min="1"
+                           value="1"
+                           form="{{ product_form_id }}"
+                           >
+                    <button class="quantity__button no-js-hidden" name="plus" type="button">
+                      <span class="visually-hidden">{{ 'products.product.quantity.increase' | t: product: product.title | escape }}</span>
+                      {% render 'icon-plus' %}
+                    </button>
+                  </quantity-input>
+                </div>
+                {% endcase %}
+                {% endfor %}
+                </div>
+
+                <div class="athoor-pdp-cta">
+                <button
+                        type="submit"
+                        name="add"
+                        class="product-form__submit button button--full-width {% if block.settings.show_dynamic_checkout and product.selling_plan_groups == empty %}button--primary{% else %}button--primary{% endif %}"
+                        {% if product.selected_or_first_available_variant.available == false %}disabled{% endif %}
+                        >
+                  <span>
+                    {%- if product.selected_or_first_available_variant.available -%}
+                    {{ 'products.product.add_to_cart' | t }}
+                    {%- else -%}
+                    {{ 'products.product.sold_out' | t }}
+                    {%- endif -%}
+                  </span>
+                  <div class="loading-overlay__spinner hidden">
+                    <svg aria-hidden="true" focusable="false" role="presentation" class="spinner" viewBox="0 0 66 66" xmlns="http://www.w3.org/2000/svg">
+                      <circle class="path" fill="none" stroke-width="6" cx="33" cy="33" r="30"></circle>
+                    </svg>
+                  </div>
+                </button>
+                {%- if block.settings.show_dynamic_checkout -%}
+                {{ form | payment_button }}
+                {%- endif -%}
+                </div>
+                {% if section.settings.show_wishlist %}
+                  <div class="dT_VProdWishList">
+                    {%- if product.handle != blank -%}
+                    <div>
+                      <dtx-wishlist><a href="javascript:void(0);" class="button add-wishlist button--primary" data-product_handle="{{ product.handle }}" aria-label="Add to wishlist"></a></dtx-wishlist>
+                    </div>
+                    {%- endif -%}
+                  </div>
+                  {% endif %}
+              </div>
+              {%- endform -%}
+              </product-form>
+
+            {%- liquid
+              assign _v = product.selected_or_first_available_variant
+            -%}
+            <div class="athoor-assurance">
+              {%- if _v.inventory_management != blank and _v.inventory_quantity > 0 and _v.inventory_quantity <= 8 -%}
+                <div class="athoor-assurance__scarcity">
+                  <span class="athoor-assurance__scarcity-dot"></span>
+                  <p class="athoor-assurance__stock">Only {{ _v.inventory_quantity }} left — selling fast</p>
+                </div>
+              {%- endif -%}
+
+              <ul class="athoor-assurance__list">
+                <li>Tracked UK delivery, beautifully gift-wrapped</li>
+                <li>Complimentary luxury packaging on every order</li>
+                <li>Secure checkout &middot; 30-day easy returns</li>
+              </ul>
+            </div>
+
+            {%- comment -%} Spec strip — Longevity / Projection / Concentration {%- endcomment -%}
+            {%- assign sp_long = product.metafields.specs.longevity.value -%}
+            {%- assign sp_proj = product.metafields.specs.projection.value -%}
+            {%- assign sp_conc = product.metafields.specs.concentration.value -%}
+            {%- if sp_long != blank or sp_proj != blank or sp_conc != blank -%}
+              <div class="athoor-specs">
+                {%- if sp_long != blank -%}<div class="athoor-specs__item"><span class="athoor-specs__k">Longevity</span><span class="athoor-specs__v">{{ sp_long }}</span></div>{%- endif -%}
+                {%- if sp_proj != blank -%}<div class="athoor-specs__item"><span class="athoor-specs__k">Projection</span><span class="athoor-specs__v">{{ sp_proj }}</span></div>{%- endif -%}
+                {%- if sp_conc != blank -%}<div class="athoor-specs__item"><span class="athoor-specs__k">Concentration</span><span class="athoor-specs__v">{{ sp_conc }}</span></div>{%- endif -%}
+              </div>
+            {%- endif -%}
+
+            {%- comment -%} The Composition — fragrance notes from product metafields {%- endcomment -%}
+            {%- assign n_top = product.metafields.notes.top.value -%}
+            {%- assign n_heart = product.metafields.notes.heart.value -%}
+            {%- assign n_base = product.metafields.notes.base.value -%}
+            {%- if product.handle == 'identity' and template.suffix == 'product-identity' -%}
+              {%- if n_top != blank or n_heart != blank or n_base != blank or product.metafields.athoor.top_note.value != blank or product.metafields.athoor.heart_note.value != blank or product.metafields.athoor.base_note.value != blank -%}
+                {% render 'athoor-product-note-folio', product: product, section_id: section.id, heading: 'The Composition', journal_url: pages['the-art-of-fragrance'].url %}
+              {%- endif -%}
+            {%- elsif n_top != blank or n_heart != blank or n_base != blank -%}
+              <div class="athoor-notes">
+                <p class="athoor-notes__title">The Composition</p>
+                {%- if n_top != blank -%}
+                  <div class="athoor-notes__row"><span class="athoor-notes__label">Top</span><span class="athoor-notes__val">{{ n_top }}</span></div>
+                {%- endif -%}
+                {%- if n_heart != blank -%}
+                  <div class="athoor-notes__row"><span class="athoor-notes__label">Heart</span><span class="athoor-notes__val">{{ n_heart }}</span></div>
+                {%- endif -%}
+                {%- if n_base != blank -%}
+                  <div class="athoor-notes__row"><span class="athoor-notes__label">Base</span><span class="athoor-notes__val">{{ n_base }}</span></div>
+                {%- endif -%}
+              </div>
+            {%- endif -%}
+
+            {{ 'component-pickup-availability.css' | asset_url | stylesheet_tag }}
+
+            {%- assign pick_up_availabilities = product.selected_or_first_available_variant.store_availabilities | where: 'pick_up_enabled', true -%}
+
+            <pickup-availability class="product__pickup-availabilities no-js-hidden quick-add-hidden"
+                                 {% if product.selected_or_first_available_variant.available and pick_up_availabilities.size > 0 %} available{% endif %}
+                                 data-root-url="{{ routes.root_url }}"
+                                 data-variant-id="{{ product.selected_or_first_available_variant.id }}"
+                                 data-has-only-default-variant="{{ product.has_only_default_variant }}"
+                                 >
+              <template>
+                <pickup-availability-preview class="pickup-availability-preview">
+                  {% render 'icon-unavailable' %}
+                  <div class="pickup-availability-info">
+                    <p class="caption-large">{{ 'products.product.pickup_availability.unavailable' | t }}</p>
+                    <button class="pickup-availability-button link link--text underlined-link">{{ 'products.product.pickup_availability.refresh' | t }}</button>
+                  </div>
+                </pickup-availability-preview>
+              </template>
+            </pickup-availability>
+            </div>
+              {%- for block in section.blocks -%}
+    {%- case block.type -%}
+      {%- when 'icon_text' -%}
+        {%  render 'icon_text', block: block, class: 'from-main-product' %} 
+        {%- when 'fake_visitors' -%}
+        {%- render 'fake-visitors', block: block -%}        
+        {%- when 'fake_sales' -%}
+        {%- render 'social-proof-sales', block: block -%}        
+        {%- endcase -%}
+   {%- endfor -%}  
+          <script src="{{ 'pickup-availability.js' | asset_url }}" defer="defer"></script>
+          {%- when 'rating' -%}
+          {%- if product.metafields.reviews.rating.value != blank -%}
+          {% liquid
+               assign rating_decimal = 0
+               assign decimal = product.metafields.reviews.rating.value.rating | modulo: 1
+               if decimal >= 0.3 and decimal <= 0.7
+                assign rating_decimal = 0.5
+              elsif decimal > 0.7
+                assign rating_decimal = 1
+               endif
+              %}
+          <div class="rating" role="img" aria-label="{{ 'accessibility.star_reviews_info' | t: rating_value: product.metafields.reviews.rating.value, rating_max: product.metafields.reviews.rating.value.scale_max }}">
+            <span aria-hidden="true" class="rating-star color-icon-{{ settings.accent_icons }}" style="--rating: {{ product.metafields.reviews.rating.value.rating | floor }}; --rating-max: {{ product.metafields.reviews.rating.value.scale_max }}; --rating-decimal: {{ rating_decimal }};"></span>
+          </div>
+          <p class="rating-text caption">
+            <span aria-hidden="true">{{ product.metafields.reviews.rating.value }} / {{ product.metafields.reviews.rating.value.scale_max }}</span>
+          </p>
+          <p class="rating-count caption">
+            <span aria-hidden="true">({{ product.metafields.reviews.rating_count }})</span>
+            <span class="visually-hidden">{{ product.metafields.reviews.rating_count }} {{ "accessibility.total_reviews" | t }}</span>
+          </p>
+          {%- endif -%}
+          {%- endcase -%}
+          {%- endfor -%}
+         
+          <a href="{{ product.url }}" class="link product__view-details animate-arrow">
+            {{ 'products.product.view_full_details' | t }}
+            {% render 'icon-arrow' %}
+          </a>
+        </div>
+      </div>
+    </div>
+ 
+    <product-modal id="ProductModal-{{ section.id }}" class="product-media-modal media-modal">
+      <div class="product-media-modal__dialog" role="dialog" aria-label="{{ 'products.modal.label' | t }}" aria-modal="true" tabindex="-1">
+        <button id="ModalClose-{{ section.id }}" type="button" class="product-media-modal__toggle" aria-label="{{ 'accessibility.close' | t }}">{% render 'icon-close' %}</button>
+
+        <div class="product-media-modal__content gradient" role="document" aria-label="{{ 'products.modal.label' | t }}" tabindex="0">
+          {%- liquid
+          if product.selected_or_first_available_variant.featured_media != null
+            assign media = product.selected_or_first_available_variant.featured_media
+            render 'product-media', media: media, loop: section.settings.enable_video_looping, variant_image: section.settings.hide_variants
+          endif
+        -%}
+
+          {%- for media in product.media -%}
+          {%- liquid
+            if section.settings.hide_variants and variant_images contains media.src
+              assign variant_image = true
+            else
+              assign variant_image = false
+            endif
+
+            unless media.id == product.selected_or_first_available_variant.featured_media.id
+              render 'product-media', media: media, loop: section.settings.enable_video_looping, variant_image: variant_image
+            endunless
+          -%}
+          {%- endfor -%}
+        </div>
+      </div>
+    </product-modal>
+
+   
+
+    {% if section.settings.tab-position == "bottom" %}
+    <div class="product__info-as-bottom-tabs{% if product.handle == 'identity' or product.handle == 'gissah-d-aura' or product.handle == 'old-money' or product.handle == 'house-collection-gift-set' %} athoor-fragrance-details{% endif %}">
+    {%- if product.handle == 'identity' or product.handle == 'gissah-d-aura' or product.handle == 'old-money' or product.handle == 'house-collection-gift-set' -%}
+      <style>
+        body:has(.athoor-fragrance-details) .athoor-complete { display: none !important; }
+        .athoor-fragrance-accordion { display: none; }
+        @media screen and (max-width: 749px) {
+          .athoor-fragrance-details > .product__info-bottom,
+          .athoor-fragrance-details > .dt-sc-tabs-content { display: none !important; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list { height: min(100vw, 340px) !important; overflow-x: auto !important; overflow-y: hidden !important; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item { scroll-snap-align: start; scroll-snap-stop: always; }
+          body:has(.athoor-fragrance-details) .product__media-gallery slider-component { position: relative; width: 100vw; margin-left: calc(50% - 50vw); }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list { width: 100vw !important; padding: 0 !important; margin: 0 !important; scroll-padding: 0 !important; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item { min-width: 100vw !important; max-width: 100vw !important; padding: 0 !important; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item:not(:first-child) .product__media img { object-fit: cover; object-position: center center; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item:not(:first-child) .product__media { background: #fff; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .slider-buttons { position: absolute; top: 50%; bottom: auto; left: 0; right: 0; transform: translateY(-50%); width: 100%; margin: 0 !important; padding: 0 10px; justify-content: space-between; z-index: 2; pointer-events: none; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .slider-buttons .slider-button { pointer-events: auto; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item { height: 100% !important; min-height: 0 !important; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item .product__modal-opener, body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item .product__media { height: 100% !important; min-height: 0 !important; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item .product__media { padding-top: 0 !important; width: 100% !important; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item .product__media img { display: block; width: 100% !important; height: 100% !important; }
+          body:has(.athoor-fragrance-details) .product__media-gallery .product__media-list > .product__media-item:first-child .product__media img { object-fit: contain; object-position: center center; }
+          body:has(.athoor-fragrance-details) .product__info-container { display: flex; flex-direction: column; padding-top: 12px !important; }
+          body:has(.athoor-fragrance-details) .product__info-container > * { order: 10; }
+          body:has(.athoor-fragrance-details) .product__info-container > .product__title { order: 1; }
+          body:has(.athoor-fragrance-details) .product__info-container > .product__text.subtitle { order: 2; }
+          body:has(.athoor-fragrance-details) .product__info-container > .shopify-app-block:first-child { order: 3; align-self: flex-start; }
+          body:has(.athoor-fragrance-details) .product__info-container > .product-weight { order: 5; }
+          body:has(.athoor-fragrance-details) .product__info-container > .shopify-app-block:first-child { margin: 0 0 8px !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .jdgm-prev-badge { font-size: 12px !important; line-height: 1.25; }
+          body:has(.athoor-fragrance-details) .product__info-container .jdgm-star { font-size: 13px !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .product__title { margin: 0 0 4px !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .product__title-h1 { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif !important; font-size: clamp(30px, 8vw, 38px) !important; font-weight: 300 !important; line-height: 1.12 !important; letter-spacing: -.025em !important; text-align: left !important; text-transform: none !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .product-weight { margin: 2px 0 8px !important; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif !important; font-size: 14px !important; letter-spacing: .01em; text-align: left !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .product-weight strong { display: none; }
+          body:has(.athoor-fragrance-details) .product__info-container .product__text.subtitle { margin: 0 0 10px !important; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif !important; font-size: 14px !important; line-height: 1.4; text-align: left !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .product__text.subtitle:empty::before { content: 'Extrait de Parfum'; }
+          body:has(.athoor-fragrance-details) .product__info-container .product__text.subtitle { background: none !important; box-shadow: none !important; padding: 0 !important; width: auto !important; color: #666 !important; font-size: 13px !important; letter-spacing: .02em !important; text-transform: none !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .jdgm-prev-badge { display: flex !important; align-items: center; gap: 7px; font-size: 11px !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .jdgm-prev-badge__stars { white-space: nowrap; }
+          body:has(.athoor-fragrance-details) .product__info-container .jdgm-star { font-size: 11px !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .jdgm-prev-badge__text { font-size: 11px !important; letter-spacing: 0 !important; }
+          body:has(.athoor-fragrance-details) .product__info-container > .no-js-hidden[id^='price-'] { display: none !important; }
+          body:has(.athoor-fragrance-details) .product__info-container > .product__tax { display: none !important; }
+          body:has(.athoor-fragrance-details) .athoor-mobile-notes { order: 4; display: block; align-self: stretch; width: 100%; margin: 0 0 3px; text-align: left !important; font: 11px/1.4 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #575757; letter-spacing: .01em; }
+          body:has(.athoor-fragrance-details) .athoor-mobile-payment { order: 6; display: block; margin: 0 0 16px; font: 11px/1.55 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #666; }
+          body:has(.athoor-fragrance-details) .athoor-mobile-payment strong { font-weight: 500; color: #202020; }
+          body:has(.athoor-fragrance-details) .product__info-container .installment shopify-payment-terms { display: none !important; }
+          body:has(.athoor-fragrance-details) .product__info-container > div:has(> form.installment) { margin: 0 0 8px !important; padding: 0 !important; }
+          body:has(.athoor-fragrance-details) .product__info-container form.installment { margin: 0 !important; }
+          body:has(.athoor-fragrance-details) .athoor-mobile-payment { text-align: left !important; }
+          body:has(.athoor-fragrance-details) .athoor-mobile-payment span:last-child { margin-left: 2px; }
+          body:has(.athoor-fragrance-details) .product__info-container .athoor-rating-value { font-size: 11px; line-height: 1; margin: 0 1px 0 2px; color: #222; }
+          body:has(.athoor-fragrance-details) .product__info-container > .athoor-fragrance-accordion { order: 10; margin: 16px 0 24px; width: 100%; }
+          body.athoor-mobile-accordion-ready .athoor-tn { display: none !important; }
+          body:has(.athoor-fragrance-accordion) .athoor-tn:has(.athoor-tn__inner > .athoor-tn__acc:only-child) { display: none !important; }
+          /* Compact product recommendations and reviews on phones. */
+          .athoor-pairs.page-width { padding-block: 18px !important; margin-block: 18px 12px !important; }
+          .athoor-pairs .athoor-pairs__card .athoor-pairs__type { font-size: 10px !important; line-height: 1.3 !important; }
+          .athoor-pairs .athoor-pairs__card .athoor-pairs__name,
+          .athoor-pairs .athoor-pairs__card .athoor-pairs__price { font-size: 12px !important; line-height: 1.35 !important; }
+          product-recommendations .card__badge .badge { height: auto !important; }
+          body.athoor-mobile-accordion-ready .product__info-container .athoor-fragrance-accordion { margin-block: 12px !important; }
+          body.athoor-mobile-accordion-ready .product__info-container .athoor-fragrance-accordion > details > summary { min-height: 36px !important; padding-block: 8px !important; }
+          .athoor-pairs .athoor-pairs__title,
+          product-recommendations .product-recommendations__heading { font-size: 20px !important; line-height: 1.25 !important; margin: 0 0 14px !important; }
+          .athoor-pairs .athoor-pairs__title { text-align: left; }
+          .athoor-pairs .athoor-pairs__grid { display: grid; grid-template-columns: none !important; grid-auto-flow: column; grid-auto-columns: 44%; justify-content: start !important; gap: 12px !important; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 0 10px; }
+          .athoor-pairs .athoor-pairs__card { grid-column: auto !important; width: auto !important; min-width: 0; max-width: none !important; scroll-snap-align: start; }
+          .athoor-pairs .athoor-pairs__img { height: 124px !important; margin: 0 0 8px !important; }
+          .athoor-pairs .athoor-pairs__img img { max-height: 100%; object-fit: contain; }
+          .athoor-pairs .athoor-pairs__type { font-size: 9px; line-height: 1.3; margin: 0 0 4px; letter-spacing: .08em; }
+          .athoor-pairs .athoor-pairs__name, .athoor-pairs .athoor-pairs__price { font-size: 12px; line-height: 1.35; margin: 4px 0; }
+          product-recommendations:has(.product-grid) { padding-block: 22px !important; }
+          product-recommendations .product-grid { row-gap: 14px !important; margin-bottom: 0 !important; }
+          product-recommendations .card__inner.ratio { --ratio-percent: 82% !important; }
+          product-recommendations .card__information { padding: 8px 6px !important; }
+          product-recommendations .card__product-type { font-size: 10px; line-height: 1.3; margin: 0 0 3px; }
+          product-recommendations .card__heading { min-height: 2.6em; }
+          product-recommendations .card__size, product-recommendations .card__points { margin-block: 4px 0 !important; }
+          product-recommendations .card__badge .badge { padding: 4px 6px !important; min-height: 0 !important; font-size: 9px !important; line-height: 1.2 !important; }
+          #judgeme_product_reviews .jdgm-rev-widg__title { font-size: 20px !important; line-height: 1.25 !important; margin-bottom: 8px !important; }
+          #judgeme_product_reviews .jdgm-row-stars { margin-block: 8px 12px !important; }
+          #judgeme_product_reviews .jdgm-histogram { margin-block: 8px 0 !important; padding-block: 0 !important; }
+          #judgeme_product_reviews .jdgm-rev { padding-block: 14px !important; }
+          /* Mobile product cards, pairings and reviews. */
+          body:has(.athoor-pairs) product-recommendations .card__inner .product-icons.top-aligned { top: 6px !important; right: 6px !important; width: 44px; height: 44px; padding: 0; margin: 0; pointer-events: none; }
+          body:has(.athoor-pairs) product-recommendations .product-icons > li:has(dtx-wishlist) { position: absolute; inset: 0; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; pointer-events: auto; }
+          body:has(.athoor-pairs) product-recommendations .product-icons .add-wishlist { width: 44px; height: 44px; margin: 0; background: #faf8f3; border: 1px solid #ded8ce; border-radius: 50%; }
+          
+          /* Keep the quick-add glyph centered in every interaction state. */
+          body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit {
+            position: relative; inset: auto; display: grid; place-items: center;
+            width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0;
+            border: 1px solid #ded8ce; border-radius: 50%; background: #faf8f3;
+            color: #191919; box-shadow: none; transform: none; transition: background-color .16s ease;
+          }
+          body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit::before { content: none; }
+          body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit::after {
+            inset: 50% auto auto 50% !important; width: 18px; height: 18px; margin: 0;
+            transform: translate(-50%, -50%) !important; background-position: center;
+            background-size: contain; background-repeat: no-repeat; filter: none !important;
+          }
+          body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit:hover { background-color: #eee8df; }
+          body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit:focus-visible { outline: 2px solid #191919; outline-offset: 2px; }
+          body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit.loading::after { opacity: 0; }
+          body:has(.athoor-pairs) product-recommendations .card__inner :is(.quick-add, .product-icons) tooltip { display: none !important; }
+          body:has(.athoor-pairs) #to-top { display: none !important; }
+
+          @font-face { font-family: Unbounded; src: url('https://fonts.gstatic.com/s/unbounded/v12/Yq6W-LOTXCb04q32xlpwu8Zf.woff2') format('woff2'); font-style: normal; font-weight: 400 500; font-display: swap; }
+          #judgeme_product_reviews :is(.jdgm-rev-widg__title, .jdgm-rev__author, .jdgm-rev__title, .jdgm-rev__body, .jdgm-rev__body p) {
+            font-family: Termina, Unbounded, system-ui, sans-serif !important;
+          }
+          body:has(.athoor-pairs) #judgeme_product_reviews .jdgm-rev-widg__title { font-size: 25px !important; font-weight: 400 !important; line-height: 28.75px !important; letter-spacing: .5px; text-transform: uppercase; text-align: left; }
+          #judgeme_product_reviews .jdgm-rev__author { font-size: 11px !important; font-weight: 500 !important; letter-spacing: 2.2px; text-transform: uppercase; }
+          #judgeme_product_reviews .jdgm-rev__title { font-size: 14px !important; font-weight: 500 !important; line-height: 17.5px !important; letter-spacing: .28px; text-transform: uppercase; }
+          #judgeme_product_reviews :is(.jdgm-rev__body, .jdgm-rev__body p) { font-size: 12px !important; font-weight: 400 !important; line-height: 21px !important; letter-spacing: normal; }
+          #judgeme_product_reviews .jdgm-rev__icon { border-radius: 50%; }
+          .athoor-pairs.page-width { padding-block: 24px !important; }
+          .athoor-pairs .athoor-pairs__title { padding-inline-end: 46px; }
+          .athoor-pairs .athoor-pairs__grid { grid-auto-columns: 47%; }
+          .athoor-pairs .athoor-pairs__img { height: clamp(136px, 39vw, 180px) !important; }
+          .athoor-pairs .athoor-pairs__next { position: absolute; inset-inline-end: 15px; inset-block-start: 14px; display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid #d5cec2; border-radius: 50%; background: #faf8f3; color: #191919; cursor: pointer; }
+          .athoor-pairs .athoor-pairs__next[hidden] { display: none; }
+          .athoor-pairs:has(.athoor-pairs__next) { position: relative; }
+          #judgeme_product_reviews .jdgm-rev-widg__title { margin-bottom: 14px !important; }
+          #judgeme_product_reviews .jdgm-row-stars { margin-block: 10px 20px !important; }
+          #judgeme_product_reviews .jdgm-histogram { margin-block: 12px 0 !important; }
+          #judgeme_product_reviews .jdgm-write-rev-link { margin: 12px auto 0 !important; width: min(220px, calc(100% - 144px)) !important; min-width: 0 !important; }
+          #judgeme_product_reviews .jdgm-rev { padding-block: 22px !important; }
+          #judgeme_product_reviews .jdgm-rev__body { line-height: 1.55; }
+          body:has(.athoor-pairs):has(cart-drawer.active) :is(.athoor-sticky-atc,#to-top,#chatway_widget_trigger),
+          body:has(.athoor-pairs):has(quick-add-modal[open]) :is(.athoor-sticky-atc,#to-top,#chatway_widget_trigger) { opacity: 0 !important; pointer-events: none !important; }
+          body:has(.athoor-pairs) cart-drawer .drawer__inner { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; box-sizing: border-box; }
+          body:has(.athoor-pairs) cart-drawer .drawer__footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+          .athoor-sticky-atc__btn[aria-busy="true"] { opacity: .65; cursor: wait; }
+
+          body.athoor-mobile-accordion-ready .athoor-fragrance-accordion { margin: 16px 0 !important; }
+          body.athoor-mobile-accordion-ready .athoor-fragrance-accordion > details { margin: 0 !important; padding: 0 !important; }
+          body.athoor-mobile-accordion-ready .athoor-fragrance-accordion > details > summary { box-sizing: border-box; min-height: 38px !important; padding: 10px 0 !important; font: 400 11.5px/17px 'Helvetica Neue', Helvetica, Arial, sans-serif !important; letter-spacing: .06em !important; }
+          body.athoor-mobile-accordion-ready .athoor-fragrance-accordion > details > summary::after { font-size: 19px !important; font-weight: 400 !important; line-height: 17px !important; }
+          body.athoor-mobile-accordion-ready .athoor-fragrance-accordion > details > .rte { padding: 4px 0 12px !important; font-size: 13px !important; line-height: 1.5 !important; }
+          body.athoor-mobile-accordion-ready .athoor-fragrance-accordion > details > .rte p { margin: 0 0 8px !important; }
+          body.athoor-mobile-accordion-ready .athoor-fragrance-accordion > details > .rte h3 { font-size: 15px !important; margin: 12px 0 6px !important; }
+          body.athoor-mobile-accordion-ready .athoor-tn__stats, body.athoor-mobile-accordion-ready .athoor-tn__acc { display: none !important; }
+          body.athoor-mobile-accordion-ready .athoor-note-entry { display: grid; grid-template-columns: 42px minmax(0, 1fr); column-gap: 10px; padding: 10px 0 12px; border-bottom: 1px solid #dedbd3; text-align: left; }
+          body.athoor-mobile-accordion-ready .athoor-note-entry__art { grid-column: 1; grid-row: 1 / span 3; width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid #d8d1ba; border-radius: 50%; background: #faf9f6; }
+          body.athoor-mobile-accordion-ready .athoor-note-entry__art svg { width: 34px; height: 34px; display: block; }
+          body.athoor-mobile-accordion-ready .athoor-note-entry__kind, body.athoor-mobile-accordion-ready .athoor-note-entry__name, body.athoor-mobile-accordion-ready .athoor-note-entry__desc { grid-column: 2; }
+          body.athoor-mobile-accordion-ready .athoor-note-entry:last-child { border-bottom: 0; }
+          body.athoor-mobile-accordion-ready .athoor-note-entry__kind { display: block; color: #9b8a35; font: 600 11px/1.4 'Helvetica Neue', Helvetica, Arial, sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+          body.athoor-mobile-accordion-ready .athoor-note-entry__name { display: block; margin-top: 3px; color: #1d1d1d; font-size: 14px; line-height: 1.4; }
+          body.athoor-mobile-accordion-ready .athoor-note-entry__desc { display: block; margin-top: 3px; color: #666; font: 11px/1.5 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+          body:has(.athoor-fragrance-details) .product__info-container .product-additional__information { display: grid !important; grid-template-columns: 1fr; gap: 5px !important; margin: 12px 0 18px !important; text-align: left !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .product-additional__information .product_meta-content { display: flex !important; align-items: center !important; gap: 8px !important; min-height: 26px !important; margin: 0 !important; padding: 0 !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .product-additional__information .product_meta-icon { width: 22px !important; height: 22px !important; flex: 0 0 22px !important; margin: 0 !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .product-additional__information img { display: block !important; width: 22px !important; height: 22px !important; object-fit: contain !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .product-additional__information .icon-title { margin: 0 !important; font: 11px/1.3 'Helvetica Neue', Helvetica, Arial, sans-serif !important; letter-spacing: .01em !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .athoor-specs, body:has(.athoor-fragrance-details) .product__info-container .athoor-notes { display: none !important; }
+          body.athoor-mobile-accordion-ready .athoor-fragrance-accordion > details:nth-of-type(n+8) { display: none !important; }
+          body:has(.athoor-fragrance-details) .product__info-container .price { margin-top: 0 !important; }
+          body:has(.athoor-fragrance-details) .product__info-container > .no-js-hidden, body:has(.athoor-fragrance-details) .product__info-container > .product__tax { margin-top: 0 !important; margin-bottom: 8px !important; }
+          .athoor-fragrance-accordion { display: block; margin: 24px 20px 36px; border-top: 1px solid #d3d0c8; }
+          .athoor-fragrance-accordion details { border-bottom: 1px solid #d3d0c8; }
+          .athoor-fragrance-accordion summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0; cursor: pointer; list-style: none; font-family: inherit; font-size: 13px; font-weight: 400; line-height: 1.4; letter-spacing: .09em; text-transform: uppercase; }
+          .athoor-fragrance-accordion summary::-webkit-details-marker { display: none; }
+          .athoor-fragrance-accordion summary::after { content: '+'; font-family: Arial, sans-serif; font-size: 22px; font-weight: 300; line-height: 1; }
+          .athoor-fragrance-accordion details[open] summary::after { content: '−'; }
+          .athoor-fragrance-accordion .rte { padding: 0 0 20px; font-size: 14px; line-height: 1.65; letter-spacing: normal; }
+          .athoor-fragrance-accordion .rte :is(h1,h2,h3,h4) { font-size: 16px; line-height: 1.4; }
+          body:has(.athoor-fragrance-details) .athoor-tn__acc { display: none !important; }
+          body:has(.athoor-fragrance-details) .athoor-tn__acc > .athoor-tn__row summary { font-size: 13px; letter-spacing: .09em; line-height: 1.4; }
+        }
+      </style>
+      <div class="athoor-fragrance-accordion">
+        {%- if product.description != blank -%}
+          <details>
+            <summary>Description</summary>
+            <div class="rte">{{ athoor_display_description | replace: ']]>', '' | replace: ']]&gt;', '' }}</div>
+          </details>
+        {%- endif -%}
+        {%- for detail_block in section.blocks -%}
+          {%- if detail_block.type == 'collapsible_tab' -%}
+            <details>
+              <summary>{{ detail_block.settings.heading | default: detail_block.settings.page.title }}</summary>
+              <div class="rte">{{ detail_block.settings.content }}{{ detail_block.settings.page.content }}</div>
+            </details>
+          {%- endif -%}
+        {%- endfor -%}
+        <details><summary>How to apply this fragrance?</summary><div class="rte"><p>Apply to pulse points — wrists, neck, inner elbow. Do not rub your wrists together; this crushes the top notes.</p></div></details>
+        <details><summary>How should I store my fragrance?</summary><div class="rte"><p>Keep away from direct sunlight and heat. A cool, dry place preserves the composition and longevity.</p></div></details>
+        <details><summary>What can I layer this fragrance with?</summary><div class="rte"><p>Layer with an unscented moisturiser to extend longevity, or pair with complementary notes from the House Collection.</p></div></details>
+      </div>
+    {%- endif -%}
+      <div class="product__info-bottom tabs" {{ block.shopify_attributes }}>
+        {%- if product.description != blank -%}
+        <div class="summary__title tablinks" onclick="openTab(event, 'tab-description')">                   
+          <h6 class="accordion__title">
+            {{ 'products.product.description' | t }}
+          </h6>
+        </div>     
+        {%- endif -%}      
+        
+        {%- for block in section.blocks -%}
+        {%- case block.type -%}          
+        {%- when 'collapsible_tab' -%}
+        <div class="summary__title tablinks" onclick="openTab(event, '{{ block.settings.heading }}')">                   
+          <h6 class="accordion__title">
+            {{ block.settings.heading | default: block.settings.page.title }}
+          </h6>        
+        </div>       
+        {%- endcase -%}
+        {%- endfor -%}
+        {% comment %}
+         {%- if section.settings.show_review_tab -%}
+        <!-- Start of Judge.me code --> 
+          <div style='clear:both'></div>
+          <div id='judgeme_product_reviews' class='jdgm-widget jdgm-review-widget' data-id='{{ product.id }}'>
+            {{ product.metafields.judgeme.widget }}
+          </div>
+        <!-- End of Judge.me code --> s
+        {%- endif -%}
+      {% endcomment %}
+      </div>
+
+      {%- if product.description != blank -%}
+      <div class="dt-sc-tabs-content rte" id="tab-description" style="display:block;">
+        {{ athoor_display_description }}
+      </div>           
+      {%- endif -%}
+      
+      
+
+      {%- for block in section.blocks -%}
+      {%- case block.type -%}          
+      {%- when 'collapsible_tab' -%}      
+      <div class="dt-sc-tabs-content rte" id="{{ block.settings.heading }}">
+        {{ block.settings.content }}
+        {{ block.settings.page.content }}             
+      </div>     
+      
+      {%- endcase -%}
+      {%- endfor -%}   
+       
+    </div>
+    {%- endif -%}
+
+
+    {%- if product.media.size > 0 -%}
+    <script src="{{ 'product-modal.js' | asset_url }}" defer="defer"></script>
+    <script src="{{ 'media-gallery.js' | asset_url }}" defer="defer"></script>
+{%- if product.handle == 'identity' or product.handle == 'gissah-d-aura' or product.handle == 'old-money' or product.handle == 'house-collection-gift-set' -%}
+<script>
+(function () {
+  var mobile = window.matchMedia('(max-width: 749px)');
+  function start() {
+    var info = document.querySelector('.product__info-container');
+    var accordion = document.querySelector('.athoor-fragrance-accordion');
+    if (!info || !accordion) return;
+    var home = accordion.parentNode;
+    var anchor = accordion.nextSibling;
+    var bundle = info.querySelector('variant-radios, variant-selects');
+    var assurance = info.querySelector('.athoor-assurance');
+    var visualNotes = document.querySelector('.athoor-tn');
+    var notesHome = visualNotes && visualNotes.parentNode;
+    var notesAnchor = visualNotes && visualNotes.nextSibling;
+    function rating() {
+      var badge = info.querySelector('.jdgm-prev-badge[data-average-rating]');
+      if (!badge) return;
+      var number = parseFloat(badge.getAttribute('data-average-rating'));
+      var stars = badge.querySelector('.jdgm-prev-badge__stars');
+      if (!isFinite(number) || !stars) return;
+      var value = badge.querySelector('.athoor-rating-value');
+      if (!value) { value = document.createElement('span'); value.className = 'athoor-rating-value'; stars.after(value); }
+      value.textContent = number.toFixed(1);
+    }
+    function row(label, lines, before) {
+      if (!lines.length) return;
+      var details = document.createElement('details');
+      details.className = 'athoor-fragrance-accordion__item';
+      {%- if athoor_story_preview -%}details.setAttribute('data-athoor-detail', label);{%- endif -%}
+      var summary = document.createElement('summary');
+      summary.textContent = label;
+      var content = document.createElement('div');
+      content.className = 'rte';
+      {%- if athoor_story_preview -%}
+      if (label === 'Notes') {
+        var accords = document.querySelector('template[data-athoor-accords]');
+        if (accords) { content.appendChild(accords.content.cloneNode(true)); lines = []; }
+      }
+      {%- endif -%}
+      {%- if athoor_story_preview -%}
+      if (label === 'Fragrance') {
+        var sourceStats = document.querySelector('.athoor-tn__stats');
+        if (sourceStats) {
+          var columns = document.createElement('dl');
+          columns.className = 'athoor-fragrance-columns';
+          sourceStats.querySelectorAll('.athoor-tn__stat').forEach(function (stat) {
+            var sourceLabel = stat.querySelector('.athoor-tn__stat-k');
+            var sourceValue = stat.querySelector('.athoor-tn__stat-v');
+            if (!sourceLabel || !sourceValue) return;
+            var cell = document.createElement('div');
+            var term = document.createElement('dt');
+            var value = document.createElement('dd');
+            term.textContent = sourceLabel.textContent.trim();
+            value.textContent = sourceValue.textContent.trim();
+            cell.append(term, value);
+            columns.appendChild(cell);
+          });
+          if (columns.children.length) { content.appendChild(columns); lines = []; }
+        }
+      }
+      {%- endif -%}
+      lines.forEach(function (line) {
+        if (label === 'Notes') {
+          var entry = document.createElement('div'); entry.className = 'athoor-note-entry';
+          var kind = document.createElement('span'); kind.className = 'athoor-note-entry__kind'; kind.textContent = line.kind;
+          var name = document.createElement('span'); name.className = 'athoor-note-entry__name'; name.textContent = line.name;
+          var desc = document.createElement('small'); desc.className = 'athoor-note-entry__desc'; desc.textContent = line.description;
+          var art = document.createElement('span'); art.className = 'athoor-note-entry__art'; art.setAttribute('aria-hidden', 'true');
+          var pictures = {
+            'Top Note': '<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><path d="M19 12c-4-5-8-4-10-3 2 4 5 6 10 5M21 12c4-5 8-4 10-3-2 4-5 6-10 5" fill="#87946f"/><path d="M20 14V8" stroke="#6b7857" stroke-width="1.3"/><circle cx="13" cy="21" r="6" fill="#405879"/><circle cx="25" cy="21" r="6" fill="#344c6e"/><circle cx="19" cy="28" r="6" fill="#547298"/><circle cx="11" cy="19" r="1" fill="#a7b4c9"/><circle cx="23" cy="19" r="1" fill="#a7b4c9"/></svg>',
+            'Heart Note': '<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><path d="M20 27v9M20 31c-4-5-7-4-9-4 2 4 4 6 9 6M20 31c4-5 7-4 9-4-2 4-4 6-9 6" stroke="#7b8a69" stroke-width="1.4" fill="none"/><ellipse cx="20" cy="13" rx="5" ry="8" fill="#dab8ac"/><ellipse cx="20" cy="24" rx="5" ry="8" fill="#d7aaa5"/><ellipse cx="14" cy="19" rx="8" ry="5" fill="#e2c4b6"/><ellipse cx="26" cy="19" rx="8" ry="5" fill="#d6a9a3"/><circle cx="20" cy="19" r="4" fill="#c4a14d"/></svg>',
+            'Base Note': '<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><path d="M20 5c-3 7-10 14-10 21a10 10 0 0 0 20 0c0-7-7-14-10-21Z" fill="#b77936" stroke="#94602d" stroke-width="1.3"/><path d="M20 10c-3 8-7 12-7 17a7 7 0 0 0 14 0c0-5-4-9-7-17Z" fill="#d9a451"/><path d="M15 29c2 4 7 5 10 1" stroke="#f4dba1" stroke-width="1.5" fill="none"/></svg>'
+          };
+          art.innerHTML = pictures[line.kind] || '';
+          entry.append(art, kind, name, desc); content.appendChild(entry);
+        } else { var p = document.createElement('p'); p.textContent = line; content.appendChild(p); }
+      });
+      details.append(summary, content);
+      accordion.insertBefore(details, before);
+    }
+    function build() {
+      if (accordion.dataset.athoorBuilt) return true;
+      var notes = document.querySelector('.athoor-tn');
+      var shipping = Array.from(accordion.children).find(function (item) { var summary = item.querySelector('summary'); return summary && summary.textContent.trim() === 'Shipping & Returns'; });
+      if (!notes || !shipping) return false;
+      var noteLines = Array.from(notes.querySelectorAll('.athoor-tn__note')).map(function (item) {
+        var kind = item.querySelector('.athoor-tn__kind'); var name = item.querySelector('.athoor-tn__name'); var desc = item.querySelector('.athoor-tn__desc');
+        return { kind: kind ? kind.textContent.trim() : '', name: name ? name.textContent.trim() : '', description: desc ? desc.textContent.trim() : '' };
+      }).filter(function (item) { return item.name; });
+      var statLines = Array.from(notes.querySelectorAll('.athoor-tn__stat')).map(function (item) { return item.textContent.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+      var description = accordion.querySelector('details');
+      var origin = description && Array.from(description.querySelectorAll('li')).map(function (item) { return item.textContent.trim(); }).find(function (line) { return /^Origin:/i.test(line); });
+      var useLines = Array.from(notes.querySelectorAll('.athoor-tn__acc details')).filter(function (item) { var heading = item.querySelector('summary'); return heading && !/shipping/i.test(heading.textContent); }).map(function (item) { var heading = item.querySelector('summary'); var content = item.querySelector('.athoor-tn__row-content'); return heading && content ? heading.textContent.trim() + ' ' + content.textContent.replace(/\s+/g, ' ').trim() : ''; }).filter(Boolean);
+      row('Notes', noteLines, shipping);
+      row('Fragrance', statLines, shipping);
+      row('Origins', origin ? [origin] : [], shipping);
+      row('How to Use', useLines, shipping);
+      row('Ingredients', ['For the full ingredient and allergen list, please contact us before purchase.'], shipping);
+      if (description) {
+        var original = description.querySelector('.rte');
+        if (original) {
+          var clean = document.createElement('div'); clean.className = 'athoor-mobile-description rte';
+          var skip = false;
+          Array.from(original.children).forEach(function (element) {
+            if (element.tagName === 'H3') { skip = /composition|frequently asked/i.test(element.textContent); if (skip) return; }
+            if (skip || (element.tagName === 'UL' && /longevity|concentration/i.test(element.textContent))) return;
+            clean.appendChild(element.cloneNode(true));
+          });
+          if (clean.children.length) description.appendChild(clean);
+        }
+      }
+      accordion.dataset.athoorBuilt = 'true';
+      return true;
+    }
+    function place() {
+      if (mobile.matches) {
+        rating();
+        if (bundle && assurance && visualNotes && build()) { var useLabel = accordion.querySelector('summary[data-athoor-use-label]'); if (useLabel) useLabel.textContent = 'How to Use'; assurance.after(accordion); accordion.after(visualNotes); accordion.querySelectorAll('.athoor-fragrance-accordion__item').forEach(function (item) { item.style.display = ''; }); var compact = accordion.querySelector('.athoor-mobile-description'); if (compact) { compact.previousElementSibling.style.display = 'none'; compact.style.display = 'block'; } document.body.classList.add('athoor-mobile-accordion-ready'); }
+      } else {
+        document.body.classList.remove('athoor-mobile-accordion-ready');
+        var fullSet = bundle && assurance && visualNotes && build();
+        accordion.toggleAttribute('data-athoor-desktop-full', !!fullSet);
+        accordion.querySelectorAll('.athoor-fragrance-accordion__item').forEach(function (item) {
+          item.style.display = fullSet ? '' : 'none';
+          var label = item.querySelector('summary');
+          if (label && (label.textContent === 'How to Use' || label.hasAttribute('data-athoor-use-label'))) {
+            label.setAttribute('data-athoor-use-label', '');
+            label.textContent = 'How to Apply';
+          }
+        });
+        var compact = accordion.querySelector('.athoor-mobile-description'); if (compact) { compact.style.display = 'none'; compact.previousElementSibling.style.display = ''; }
+        if (visualNotes && notesHome && visualNotes.parentNode !== notesHome) notesHome.insertBefore(visualNotes, notesAnchor);
+        if (accordion.parentNode !== home) home.insertBefore(accordion, anchor);
+      }
+    }
+    place();
+    mobile.addEventListener('change', place);
+    var observer = new MutationObserver(function () { if (mobile.matches && !info.querySelector('.athoor-rating-value')) rating(); });
+    observer.observe(info, { childList: true, subtree: true });
+    setTimeout(function () { observer.disconnect(); }, 10000);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true }); else start();
+})();
+</script>
+{%- endif -%}
+    {%- endif -%}
+
+    {%- if first_3d_model -%}
+    <script type="application/json" id="ProductJSON-{{ product.id }}">
+      {{ product.media | where: 'media_type', 'model' | json }}
+    </script>
+    <script src="{{ 'product-model.js' | asset_url }}" defer></script>
+    {%- endif -%}
+
+    {% render 'dT_product_bundle' %}
+
+    <script>
+      document.addEventListener('DOMContentLoaded', function() {
+        function isIE() {
+          const ua = window.navigator.userAgent;
+          const msie = ua.indexOf('MSIE ');
+          const trident = ua.indexOf('Trident/');
+
+          return (msie > 0 || trident > 0);
+        }
+
+        if (!isIE()) return;
+        const hiddenInput = document.querySelector('#{{ product_form_id }} input[name="id"]');
+                                                   const noScriptInputWrapper = document.createElement('div');
+        const variantSwitcher = document.querySelector('variant-radios[data-section="{{ section.id }}"]') || document.querySelector('variant-selects[data-section="{{ section.id }}"]');
+                                                       noScriptInputWrapper.innerHTML = document.querySelector('.product-form__noscript-wrapper-{{ section.id }}').textContent;
+                                                       variantSwitcher.outerHTML = noScriptInputWrapper.outerHTML;
+
+                                                       document.querySelector('#Variants-{{ section.id }}').addEventListener('change', function(event) {
+                                                       hiddenInput.value = event.currentTarget.value;
+                                                       });
+      });
+
+      function openTab(evt, TabName) {
+        var i, tabcontent, tablinks;
+        tabcontent = document.getElementsByClassName("dt-sc-tabs-content");
+        for (i = 0; i < tabcontent.length; i++) {
+          tabcontent[i].style.display = "none";
+        }
+        tablinks = document.getElementsByClassName("tablinks");
+        for (i = 0; i < tablinks.length; i++) {
+          tablinks[i].className = tablinks[i].className.replace(" active", "");
+        }
+        document.getElementById(TabName).style.display = "block";
+        evt.currentTarget.className += " active";
+      }
+      $( ".tablinks" ).first().addClass( "active" );
+      $( ".dt-sc-tabs-content" ).first().css( "display", "block" );
+
+    </script>
+
+    {%- liquid
+    if product.selected_or_first_available_variant.featured_media
+      assign seo_media = product.selected_or_first_available_variant.featured_media
+    else
+      assign seo_media = product.featured_media
+    endif
+  -%}
+
+    <script type="application/ld+json">
+    {
+      "@context": "http://schema.org/",
+      "@type": "Product",
+      "name": {{ product.title | json }},
+      "url": {{ request.origin | append: product.url | json }},
+      {% if seo_media -%}
+        "image": [
+          {{ seo_media | image_url: width: seo_media.preview_image.width | prepend: "https:" | json }}
+        ],
+      {%- endif %}
+      "description": {{ product.description | strip_html | json }},
+      {% if product.selected_or_first_available_variant.sku != blank -%}
+        "sku": {{ product.selected_or_first_available_variant.sku | json }},
+      {%- endif %}
+      "brand": {
+        "@type": "Thing",
+        "name": {{ product.vendor | json }}
+      },
+      "offers": [
+        {%- for variant in product.variants -%}
+          {
+            "@type" : "Offer",
+            {%- if variant.sku != blank -%}
+              "sku": {{ variant.sku | json }},
+            {%- endif -%}
+            "availability" : "http://schema.org/{% if variant.available %}InStock{% else %}OutOfStock{% endif %}",
+            "price" : {{ variant.price | divided_by: 100.00 | json }},
+            "priceCurrency" : {{ cart.currency.iso_code | json }},
+            "url" : {{ request.origin | append: variant.url | json }}
+          }{% unless forloop.last %},{% endunless %}
+        {%- endfor -%}
+      ]
+    }
+    </script>
+      </div>
+</div>
+
+    {%- unless athoor_story_preview -%}
+    {%- comment -%} Pairs Beautifully With — cross-sell the other fragrances {%- endcomment -%}
+    <div class="athoor-pairs page-width">
+      <h2 class="athoor-pairs__title">Pairs Beautifully With</h2>
+      <div class="athoor-pairs__grid">
+        {%- assign pair_count = 0 -%}
+        {%- for p in collections.all.products -%}
+          {%- if p.id == product.id or p.handle == 'custom-sample-set' -%}{%- continue -%}{%- endif -%}
+          {%- if pair_count >= 3 -%}{%- break -%}{%- endif -%}
+          <a href="{{ p.url }}" class="athoor-pairs__card">
+            <div class="athoor-pairs__img">
+              {%- liquid
+                assign pairs_img = p.featured_image
+                if p.handle == 'identity' or p.handle == 'gissah-d-aura' or p.handle == 'old-money'
+                  assign pairs_img = p.images[1]
+                endif
+              -%}
+              {%- if pairs_img -%}
+                <img src="{{ pairs_img | image_url: width: 500 }}" alt="{{ p.title | escape }}" loading="lazy" width="250" height="250">
+              {%- endif -%}
+            </div>
+            <p class="athoor-pairs__type">{{ p.type | default: 'Extrait de Parfum' }}</p>
+            <p class="athoor-pairs__name">{{ p.title }}</p>
+            {% render 'athoor-stars', product: p %}
+            <p class="athoor-pairs__price">{{ p.price | money }}</p>
+          </a>
+          {%- assign pair_count = pair_count | plus: 1 -%}
+        {%- endfor -%}
+      </div>
+    </div>
+
+    {%- endunless -%}
+
+    {%- comment -%} Sticky Add-to-Cart bar (appears when the main buy button scrolls out of view) {%- endcomment -%}
+    <style>
+      #judgeme_product_reviews .jdgm-rev-widg .jdgm-rev-widg__title,
+      #judgeme_product_reviews .jdgm-rev-widg .jdgm-rev__title,
+      #judgeme_product_reviews .jdgm-rev-widg .jdgm-rev__author { font-weight: 400 !important; }
+      #judgeme_product_reviews .jdgm-rev-widg .jdgm-rev__author { text-transform: capitalize; letter-spacing: .04em; }
+      #judgeme_product_reviews .jdgm-rev__author-wrapper .athoor-review-location {
+        display: block; margin-top: 3px; color: #6d655c; font-family: Termina, Unbounded, system-ui, sans-serif;
+        font-size: 11px; font-weight: 400; line-height: 1.45; letter-spacing: normal; text-transform: none;
+      }
+      #judgeme_product_reviews .athoor-review-location-source { display: none !important; }
+      .athoor-desktop-tasting-notes { display: none; }
+      .athoor-desktop-detail-extra { display: none; }
+      @media screen and (min-width: 750px) {
+        .athoor-tn[data-athoor-desktop-grouped] { display: none !important; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion[data-athoor-desktop-group] > details { display: none !important; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion[data-athoor-desktop-group] > details[data-athoor-desktop-detail] { display: block !important; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion[data-athoor-desktop-full] > details.athoor-fragrance-accordion__item { display: block !important; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion[data-athoor-desktop-full] > details:is([data-athoor-desktop-detail="how"], [data-athoor-desktop-detail="extra"]) { display: none !important; }
+        .athoor-fragrance-accordion .athoor-desktop-how-extra { display: none; }
+        .athoor-fragrance-accordion .athoor-note-entry { display: grid; grid-template-columns: 42px minmax(0, 1fr); column-gap: 12px; padding: 9px 0; }
+        .athoor-fragrance-accordion .athoor-note-entry + .athoor-note-entry { border-top: 1px solid #dedbd3; }
+        .athoor-fragrance-accordion .athoor-note-entry__art { grid-column: 1; grid-row: 1 / span 3; width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid #d8d1ba; border-radius: 50%; background: #faf9f6; }
+        .athoor-fragrance-accordion .athoor-note-entry__art svg { width: 34px; height: 34px; }
+        .athoor-fragrance-accordion :is(.athoor-note-entry__kind, .athoor-note-entry__name, .athoor-note-entry__desc) { grid-column: 2; }
+        .athoor-fragrance-accordion .athoor-note-entry__kind { font-size: 11px; text-transform: uppercase; color: #75672f; letter-spacing: .08em; }
+        .athoor-fragrance-accordion .athoor-note-entry__name { font-size: 15px; line-height: 1.4; }
+        .athoor-fragrance-accordion .athoor-note-entry__desc { font-size: 13px; line-height: 1.45; color: #61594f; }
+        .athoor-desktop-detail-extra { display: block; }
+        .athoor-desktop-detail-extra h4 { font-size: 15px; line-height: 1.3; margin: 16px 0 5px; }
+        .athoor-desktop-tasting-notes .athoor-tn__stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 10px 0 0; }
+        .athoor-desktop-tasting-notes .athoor-tn__stats .athoor-tn__stat { padding: 9px 11px; min-width: 0; border: 1px solid #dedbd3; }
+        .athoor-desktop-tasting-notes .athoor-tn__stat-k { margin: 0 0 3px; font-size: 10px; }
+        .athoor-desktop-tasting-notes .athoor-tn__stat-v { margin: 0; font-size: 13px; line-height: 1.35; }
+      }
+      @media screen and (min-width: 750px) {
+        .athoor-tn[data-athoor-notes-inline] .athoor-tn__inner > :is(.athoor-tn__title, .athoor-tn__grid) { display: none !important; }
+        .athoor-desktop-tasting-notes { display: block; margin-block: 24px; }
+        .product__info-container > .athoor-desktop-tasting-notes { margin: 16px 0 20px; width: 100%; }
+        body:has(.athoor-desktop-tasting-notes) .product__info-container :is(.athoor-specs, .athoor-notes) { display: none !important; }
+        .athoor-assurance + share-button { margin-block: 12px 8px; }
+        .row > .athoor-desktop-tasting-notes { width: 100%; box-sizing: border-box; margin: 28px 0 24px; padding-inline: clamp(16px, 3vw, 48px); }
+        .row > .athoor-desktop-tasting-notes > h3 { font-size: clamp(24px, 2.2vw, 32px); line-height: 1.2; margin: 0 0 18px; }
+        .row > .athoor-desktop-tasting-notes .athoor-tn__grid { gap: clamp(12px, 1.8vw, 24px); }
+        .row > .athoor-desktop-tasting-notes .athoor-tn__note { align-content: start; gap: 12px; padding: clamp(12px, 2vw, 26px); }
+        .row > .athoor-desktop-tasting-notes .athoor-tn__media { width: clamp(52px, 4.8vw, 76px); height: clamp(52px, 4.8vw, 76px); }
+        .row > .athoor-desktop-tasting-notes .athoor-tn__name { font-size: clamp(16px, 1.5vw, 21px); }
+        .row > .athoor-desktop-tasting-notes .athoor-tn__desc { font-size: 14px; }
+        .row > .athoor-desktop-tasting-notes .athoor-tn__stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 16px; }
+        .athoor-desktop-tasting-notes .athoor-note-entry__art { width: 100%; height: 100%; display: grid; place-items: center; border: 1px solid #d8d1ba; border-radius: 50%; background: #faf9f6; }
+        .athoor-desktop-tasting-notes .athoor-note-entry__art svg { width: 82%; height: 82%; display: block; }
+        .product__info-container > .athoor-desktop-benefits { display: grid !important; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 12px 0 8px; padding: 0; border: 0; }
+        .product__info-container > .athoor-desktop-benefits > .product_meta-content { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; margin: 0; border: 0; }
+        .product__info-container > .athoor-desktop-benefits > .product_meta-content::after { content: none; }
+        .product__info-container > .athoor-desktop-benefits .product_meta-icon { flex: 0 0 26px; width: 26px; height: 26px; margin: 0; }
+        .product__info-container > .athoor-desktop-benefits img { display: block; width: 26px; height: 26px; object-fit: contain; }
+        .product__info-container > .athoor-desktop-benefits .icon-title { margin: 0; font-size: 13px; line-height: 1.4; }
+        .product__info-container > .athoor-desktop-tasting-notes > h3 { font-size: 20px; line-height: 1.25; }
+        @media screen and (max-width: 1000px) {
+          .product__info-container > .athoor-desktop-tasting-notes .athoor-tn__grid { grid-template-columns: 1fr; gap: 7px; }
+          .product__info-container > .athoor-desktop-tasting-notes .athoor-tn__note { grid-template-columns: 40px minmax(0, 1fr); gap: 10px; padding: 8px; }
+          .product__info-container > .athoor-desktop-tasting-notes :is(.athoor-tn__media, .athoor-tn__monogram) { width: 40px; height: 40px; }
+        }
+        .athoor-desktop-tasting-notes > h3 { margin: 0 0 12px; }
+        .athoor-desktop-tasting-notes .athoor-tn__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 !important; }
+        .athoor-desktop-tasting-notes .athoor-tn__note { display: grid; grid-template-columns: 1fr; gap: 8px; min-width: 0; padding: 12px; border: 1px solid #dedbd3; }
+        .athoor-desktop-tasting-notes .athoor-tn__media { width: 52px; height: 52px; }
+        .athoor-desktop-tasting-notes .athoor-tn__monogram { width: 48px; height: 48px; font-size: 23px; }
+        .athoor-desktop-tasting-notes .athoor-tn__info { min-width: 0; padding: 0; }
+        .athoor-desktop-tasting-notes .athoor-tn__kind { margin: 0 0 4px; }
+        .athoor-desktop-tasting-notes .athoor-tn__name { margin: 0 0 5px; font-size: 16px; line-height: 1.35; }
+        .athoor-desktop-tasting-notes .athoor-tn__desc { margin: 0; font-size: 13px; line-height: 1.45; }
+      }
+      @media screen and (min-width: 750px) {
+        .athoor-pairs.page-width { padding-block: 30px 16px !important; margin-block: 12px 0 !important; }
+        .athoor-pairs .athoor-pairs__title { font-size: clamp(23px, 2.25vw, 30px); margin: 0 0 20px; text-align: left; }
+        .athoor-pairs .athoor-pairs__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(14px, 2vw, 32px); }
+        .athoor-pairs .athoor-pairs__img { height: clamp(155px, 20vw, 260px); margin-bottom: 10px; }
+        .athoor-pairs .athoor-pairs__img img { max-height: 100%; object-fit: contain; }
+
+        body:has(.athoor-pairs) product-recommendations .card__inner .product-icons.top-aligned { top: 8px !important; right: 8px !important; width: 44px; height: 44px; padding: 0; margin: 0; pointer-events: none; }
+        body:has(.athoor-pairs) product-recommendations .product-icons > li:has(dtx-wishlist) { position: absolute; inset: 0; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; pointer-events: auto; }
+        body:has(.athoor-pairs) product-recommendations .product-icons .add-wishlist { width: 44px; height: 44px; margin: 0; background: #faf8f3; border: 1px solid #ded8ce; border-radius: 50%; }
+        body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit {
+          position: relative; inset: auto; display: grid; place-items: center; width: 44px; height: 44px;
+          min-width: 44px; min-height: 44px; padding: 0; border: 1px solid #ded8ce;
+          border-radius: 50%; background: #faf8f3; color: #191919; box-shadow: none; transform: none;
+        }
+        body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit::before { content: none; }
+        body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit::after {
+          inset: 50% auto auto 50% !important; width: 18px; height: 18px; margin: 0;
+          transform: translate(-50%, -50%) !important; background: center / contain no-repeat url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%231a1a1a%22 stroke-width=%221.5%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M5 7h14l1 13H4L5 7Z%22/%3E%3Cpath d=%22M9 10V6a3 3 0 0 1 6 0v4%22/%3E%3C/svg%3E'); filter: none !important;
+        }
+        body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit:hover { background-color: #eee8df; }
+        body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit:focus-visible { outline: 2px solid #191919; outline-offset: 2px; }
+        body:has(.athoor-pairs) product-recommendations .card__inner .quick-add .quick-add__submit.loading::after { opacity: 0; }
+        body:has(.athoor-pairs) product-recommendations .card__inner :is(.quick-add, .product-icons) tooltip { display: none !important; }
+        body:has(.athoor-pairs) product-recommendations .card__information { padding-block: 12px !important; }
+        body:has(.athoor-pairs) product-recommendations .card__heading { min-height: 2.5em; }
+        body:has(.athoor-pairs) product-recommendations .card__badge .badge { height: auto !important; min-height: 0 !important; padding: 5px 8px !important; line-height: 1.2 !important; }
+        body:has(.athoor-pairs) #to-top { display: none !important; }
+        body:has(.athoor-pairs):has(cart-drawer.active, quick-add-modal[open]) :is(.athoor-sticky-atc, #chatway_widget_trigger) { opacity: 0 !important; pointer-events: none !important; }
+
+        @font-face { font-family: Unbounded; src: url('https://fonts.gstatic.com/s/unbounded/v12/Yq6W-LOTXCb04q32xlpwu8Zf.woff2') format('woff2'); font-style: normal; font-weight: 400 500; font-display: swap; }
+        #judgeme_product_reviews :is(.jdgm-rev-widg__title, .jdgm-rev__author, .jdgm-rev__title, .jdgm-rev__body, .jdgm-rev__body p) { font-family: Termina, Unbounded, system-ui, sans-serif !important; }
+        #judgeme_product_reviews .jdgm-rev-widg__title { font-size: 28px !important; line-height: 1.2; letter-spacing: .5px; text-transform: uppercase; text-align: left; margin-bottom: 18px; }
+        #judgeme_product_reviews .jdgm-rev__author { font-size: 13px !important; }
+        #judgeme_product_reviews .jdgm-rev__title { font-size: 15px !important; line-height: 1.35; letter-spacing: .28px; text-transform: uppercase; }
+        #judgeme_product_reviews .jdgm-rev__content { max-width: 78ch; }
+        #judgeme_product_reviews :is(.jdgm-rev__body, .jdgm-rev__body p) { font-size: 14px !important; font-weight: 400 !important; line-height: 1.65 !important; letter-spacing: normal; }
+        #judgeme_product_reviews .jdgm-rev { padding-block: 24px !important; }
+        #judgeme_product_reviews .jdgm-rev__icon { border-radius: 50%; }
+        #judgeme_product_reviews .jdgm-write-rev-link { width: auto !important; min-width: 0 !important; padding-inline: 24px !important; }
+
+        .athoor-fragrance-details:has(> .athoor-fragrance-accordion):has(> .product__info-bottom.tabs:nth-last-child(3)) > :is(.product__info-bottom.tabs, .dt-sc-tabs-content) { display: none !important; }
+        .athoor-fragrance-details:has(> .product__info-bottom.tabs:nth-last-child(3)) > .athoor-fragrance-accordion { display: block; width: min(100%, 840px); margin: 24px auto 30px; border-top: 1px solid #d3d0c8; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion > details { border-bottom: 1px solid #d3d0c8; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion > details:nth-of-type(n+4) { display: none; }
+        .athoor-tn [data-athoor-how-to-duplicate] { display: none !important; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion > details > summary { display: flex; align-items: center; justify-content: space-between; min-height: 42px; padding: 10px 4px; cursor: pointer; font: 500 13px/1.4 system-ui, sans-serif; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion > details > summary::after { content: '+'; font-size: 20px; line-height: 1; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion > details[open] > summary::after { content: '−'; }
+        .athoor-fragrance-details > .athoor-fragrance-accordion > details > .rte { padding: 6px 4px 16px; }
+        body:has(.athoor-fragrance-details) .athoor-tn { padding-block: 32px 36px; }
+        body:has(.athoor-fragrance-details) .athoor-tn__title { padding-bottom: 14px; margin-bottom: 24px; }
+        body:has(.athoor-fragrance-details) .athoor-tn__grid { margin-bottom: 28px; }
+        body:has(.athoor-fragrance-details) .athoor-tn__stats { margin-bottom: 26px; }
+        body:has(.athoor-fragrance-details) .athoor-tn__stat { padding-block: 14px; }
+        body:has(.athoor-fragrance-details) .athoor-tn__row > summary { min-height: 48px; padding-block: 12px; }
+        body:has(.athoor-fragrance-details) .athoor-tn__row-content { padding-bottom: 18px; }
+      }
+    </style>
+    <script>
+      (function () {
+        var widgetSelector = '#judgeme_product_reviews';
+        var reviewHeading = 'What Our Customers Say';
+        function updateReviews() {
+          var widget = document.querySelector(widgetSelector);
+          if (!widget) return;
+          var heading = widget.querySelector('.jdgm-rev-widg__title');
+          if (heading && heading.textContent.trim() !== reviewHeading) heading.textContent = reviewHeading;
+          widget.querySelectorAll('.jdgm-rev').forEach(function (review) {
+            var author = review.querySelector('.jdgm-rev__author');
+            if (!author) return;
+            var source = review.querySelector('.jdgm-row-extra .jdgm-rev__location');
+            var location = source ? source.textContent.trim() : '';
+            var label = review.querySelector('.athoor-review-location');
+            var name = author.textContent.trim();
+            var supplied = name.match(/^(.+?)\s+[-–—]\s+(.+,\s*(?:UK|United Kingdom))$/i);
+            if (!supplied && /^john\s*[-–—]\s*high wycombe$/i.test(name)) supplied = [name, 'John', 'High Wycombe'];
+            if (supplied) {
+              if (!location) location = supplied[2];
+              author.textContent = supplied[1].trim();
+            }
+            if (!location) return;
+            if (!label) {
+              label = document.createElement('span');
+              label.className = 'athoor-review-location';
+              author.after(label);
+            }
+            if (label.textContent !== location) label.textContent = location;
+            if (source && source.textContent.trim()) source.classList.add('athoor-review-location-source');
+          });
+        }
+        function init() {
+          var main = document.querySelector('main');
+          if (!main || main.dataset.athoorReviewByline) return;
+          main.dataset.athoorReviewByline = 'true';
+          updateReviews();
+          new MutationObserver(function (changes) {
+            var relevant = changes.some(function (change) {
+              var parent = change.target.nodeType === 1 ? change.target : change.target.parentElement;
+              return (parent && parent.closest(widgetSelector)) || Array.from(change.addedNodes).some(function (node) {
+                return node.nodeType === 1 && (node.matches(widgetSelector) || node.querySelector(widgetSelector));
+              });
+            });
+            if (relevant) updateReviews();
+          }).observe(main, { childList: true, subtree: true, characterData: true });
+        }
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+        else init();
+        document.addEventListener('shopify:section:load', updateReviews);
+        function placeDesktopTastingNotes() {
+          var accordion = document.querySelector('.athoor-fragrance-accordion');
+          var source = document.querySelector('.athoor-tn');
+          if (!accordion || !source) return;
+          var details = Array.from(accordion.children).filter(function (row) {
+            return row.tagName === 'DETAILS' && !row.classList.contains('athoor-fragrance-accordion__item');
+          });
+          function findRow(pattern) {
+            return details.find(function (row) {
+              var label = row.querySelector('summary');
+              return label && pattern.test(label.textContent.trim());
+            });
+          }
+          var descriptionRow = findRow(/^description$/i);
+          var shippingRow = findRow(/^shipping\s*(?:&|and)\s*returns$/i);
+          var howRow = findRow(/^how to apply/i);
+          if (!descriptionRow || !shippingRow || !howRow) return;
+          var how = howRow.querySelector('.rte');
+          var shipping = shippingRow.querySelector('.rte');
+          var description = descriptionRow.querySelector('.rte');
+          if (!how || !shipping || !description) return;
+
+          if (!accordion.hasAttribute('data-athoor-desktop-group')) {
+            var howExtras = document.createElement('div');
+            howExtras.className = 'athoor-desktop-detail-extra athoor-desktop-how-extra';
+            [/^how should i store/i, /^what can i layer/i].forEach(function (pattern) {
+              var row = findRow(pattern);
+              var content = row && row.querySelector('.rte');
+              if (!content || content.querySelector('[id]')) return;
+              var heading = document.createElement('h4');
+              heading.textContent = row.querySelector('summary').textContent.trim();
+              var copy = content.cloneNode(true);
+              copy.classList.remove('rte');
+              howExtras.append(heading, copy);
+            });
+            if (howExtras.children.length) how.append(howExtras);
+            var shippingBrief = Array.from(source.querySelectorAll('.athoor-tn__row')).find(function (row) {
+              var label = row.querySelector('summary');
+              return label && /^shipping\s*(?:&|and)\s*returns$/i.test(label.textContent.trim());
+            });
+            var brief = shippingBrief && shippingBrief.querySelector('.athoor-tn__row-content');
+            var dispatch = brief && brief.textContent.trim().replace(/\b30-day easy returns\.\s*/i, '');
+            if (dispatch && !shipping.textContent.includes(dispatch)) {
+              var shippingIntro = document.createElement('p');
+              shippingIntro.className = 'athoor-desktop-detail-extra';
+              shippingIntro.textContent = dispatch;
+              shipping.prepend(shippingIntro);
+            }
+            [descriptionRow, shippingRow].forEach(function (row) { row.setAttribute('data-athoor-desktop-detail', ''); });
+            howRow.setAttribute('data-athoor-desktop-detail', 'how');
+            var extraRows = [/^how should i store/i, /^what can i layer/i].map(findRow).filter(Boolean);
+            extraRows.forEach(function (row) { row.setAttribute('data-athoor-desktop-detail', 'extra'); });
+            accordion.setAttribute('data-athoor-desktop-group', '');
+            var desktop = window.matchMedia('(min-width: 750px)');
+            var howLabel = howRow.querySelector('summary');
+            var originalHowLabel = howLabel.textContent;
+            function orderDetails() {
+              if (desktop.matches) {
+                shippingRow.before.apply(shippingRow, [howRow].concat(extraRows));
+                howLabel.textContent = 'How to Apply';
+              } else {
+                shippingRow.after.apply(shippingRow, [howRow].concat(extraRows));
+                howLabel.textContent = originalHowLabel;
+              }
+            }
+            desktop.addEventListener('change', orderDetails);
+            orderDetails();
+          }
+
+          var grid = source.querySelector('.athoor-tn__grid');
+          if (!grid) { source.setAttribute('data-athoor-desktop-grouped', ''); return; }
+          var info = document.querySelector('.product__info-container');
+          var assurance = info && info.querySelector('.product-additional__information');
+          var stats = source.querySelector('.athoor-tn__stats');
+          if (!assurance || grid.querySelector('[id]') || (stats && stats.querySelector('[id]'))) return;
+          function findOldComposition(container) {
+            var heading = Array.from(container.children).find(function (element) {
+              return element.tagName === 'H3' && element.textContent.trim().toLowerCase() === 'the composition';
+            });
+            var paragraph = heading && heading.nextElementSibling;
+            return paragraph && paragraph.tagName === 'P' && ['Top:', 'Heart:', 'Base:'].every(function (label) {
+              return paragraph.textContent.includes(label);
+            }) ? [heading, paragraph] : [];
+          }
+          var oldComposition = findOldComposition(description);
+          var productArea = info.closest('.product');
+          var notes = info.querySelector(':scope > .athoor-desktop-tasting-notes');
+          if (!notes && productArea && productArea.nextElementSibling && productArea.nextElementSibling.matches('.athoor-desktop-tasting-notes')) notes = productArea.nextElementSibling;
+          if (!notes) {
+            notes = document.createElement('div');
+            notes.className = 'athoor-desktop-tasting-notes';
+            var title = document.createElement('h3');
+            title.textContent = 'Tasting Notes';
+            notes.append(title, grid.cloneNode(true));
+            if (stats) notes.append(stats.cloneNode(true));
+            assurance.after(notes);
+          }
+          document.querySelectorAll('.athoor-fragrance-details > .dt-sc-tabs-content').forEach(function (tab) {
+            oldComposition = oldComposition.concat(findOldComposition(tab));
+          });
+          oldComposition.forEach(function (element) { element.remove(); });
+          requestAnimationFrame(function () {
+            var illustrations = new Map();
+            accordion.querySelectorAll('.athoor-note-entry').forEach(function (entry) {
+              var kind = entry.querySelector('.athoor-note-entry__kind');
+              var art = entry.querySelector('.athoor-note-entry__art');
+              if (kind && art && art.querySelector('svg')) illustrations.set(kind.textContent.trim().toLowerCase(), art);
+            });
+            notes.querySelectorAll('.athoor-tn__note').forEach(function (card) {
+              var kind = card.querySelector('.athoor-tn__kind');
+              var media = card.querySelector('.athoor-tn__media');
+              var art = kind && illustrations.get(kind.textContent.trim().toLowerCase());
+              if (media && art) media.replaceChildren(art.cloneNode(true));
+            });
+          });
+          var share = info.querySelector('share-button');
+          var checkout = info.querySelector('.athoor-assurance');
+          if (productArea && !notes.hasAttribute('data-athoor-wide-layout')) {
+            var desktopLayout = window.matchMedia('(min-width: 750px)');
+            var notesHome = document.createComment('Tasting Notes mobile position');
+            var shareHome = document.createComment('Share mobile position');
+            notes.setAttribute('data-athoor-wide-layout', '');
+            assurance.classList.add('athoor-desktop-benefits');
+            notes.before(notesHome);
+            if (share && checkout) share.before(shareHome);
+            function positionDesktopLayout() {
+              if (desktopLayout.matches) {
+                if (productArea.nextElementSibling !== notes) productArea.after(notes);
+                if (share && checkout && checkout.nextElementSibling !== share) checkout.after(share);
+              } else {
+                if (notesHome.nextSibling !== notes) notesHome.after(notes);
+                if (shareHome.parentNode && shareHome.nextSibling !== share) shareHome.after(share);
+              }
+            }
+            desktopLayout.addEventListener('change', positionDesktopLayout);
+            positionDesktopLayout();
+          }
+          source.setAttribute('data-athoor-notes-inline', '');
+          source.setAttribute('data-athoor-desktop-grouped', '');
+        }
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', placeDesktopTastingNotes, { once: true });
+        else placeDesktopTastingNotes();
+        document.addEventListener('shopify:section:load', placeDesktopTastingNotes);
+      })();
+    </script>
+    <div class="athoor-sticky-atc" data-sticky-atc>
+      <div class="athoor-sticky-atc__inner page-width">
+        <div class="athoor-sticky-atc__info">
+          {%- if product.featured_image -%}
+            <img class="athoor-sticky-atc__img" src="{{ product.featured_image | image_url: width: 120 }}" alt="{{ product.title | escape }}" width="48" height="60" loading="lazy">
+          {%- endif -%}
+          <div class="athoor-sticky-atc__meta">
+            <p class="athoor-sticky-atc__name">{{ product.title }}</p>
+            <p class="athoor-sticky-atc__price">{{ product.price | money }}</p>
+          </div>
+        </div>
+        <button type="submit" name="add" form="{{ product_form_id }}" class="athoor-sticky-atc__btn"{% if product.selected_or_first_available_variant.available == false %} disabled{% endif %}>
+          {%- if product.selected_or_first_available_variant.available -%}Add to Cart{%- else -%}Sold Out{%- endif -%}
+        </button>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var bar = document.querySelector('[data-sticky-atc]');
+        var buyArea = document.querySelector('.product-form__buttons');
+        if (!bar || !buyArea || !('IntersectionObserver' in window)) return;
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (e) {
+            bar.classList.toggle('is-visible', !e.isIntersecting && e.boundingClientRect.top < 0);
+          });
+        }, { threshold: 0 });
+        io.observe(buyArea);
+        var stickyButton = bar.querySelector('button[form]');
+        var mainSubmit = stickyButton && stickyButton.form && stickyButton.form.querySelector('[type="submit"][name="add"]');
+        var frame = 0;
+        function updateSticky() {
+          frame = 0;
+          var rect = (mainSubmit || buyArea).getBoundingClientRect();
+          bar.classList.toggle('is-visible', rect.height > 0 && rect.bottom <= 0);
+        }
+        function scheduleSticky() {
+          if (!frame) frame = requestAnimationFrame(updateSticky);
+        }
+        window.addEventListener('scroll', scheduleSticky, { passive: true });
+        window.addEventListener('resize', scheduleSticky, { passive: true });
+        window.addEventListener('pageshow', scheduleSticky);
+        scheduleSticky();
+        if (mainSubmit) {
+          new MutationObserver(function () {
+            if (mainSubmit.getAttribute('aria-busy') === 'true') stickyButton.setAttribute('aria-busy', 'true');
+            else stickyButton.removeAttribute('aria-busy');
+          }).observe(mainSubmit, { attributes: true, attributeFilter: ['aria-busy'] });
+        }
+
+        var pairs = document.querySelector('.athoor-pairs');
+        var grid = pairs && pairs.querySelector('.athoor-pairs__grid');
+        if (!grid || grid.children.length < 2) return;
+        var next = document.createElement('button');
+        next.type = 'button';
+        next.className = 'athoor-pairs__next';
+        next.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>';
+        grid.id = grid.id || 'AthoorPairings';
+        next.setAttribute('aria-controls', grid.id);
+        pairs.insertBefore(next, grid);
+        var mobile = matchMedia('(max-width: 749px)');
+        function updateNext() {
+          var remaining = grid.scrollWidth - grid.clientWidth - grid.scrollLeft;
+          next.hidden = !mobile.matches || grid.scrollWidth - grid.clientWidth <= 2;
+          next.dataset.atEnd = remaining <= 2 ? 'true' : 'false';
+          next.setAttribute('aria-label', remaining <= 2 ? 'Back to first pairing' : 'Show more pairings');
+          next.firstElementChild.style.transform = remaining <= 2 ? 'rotate(180deg)' : '';
+        }
+        next.addEventListener('click', function () {
+          var behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+          var step = grid.children[1].offsetLeft - grid.children[0].offsetLeft;
+          grid.scrollTo({ left: next.dataset.atEnd === 'true' ? 0 : grid.scrollLeft + step, behavior: behavior });
+        });
+        grid.addEventListener('scroll', updateNext, { passive: true });
+        window.addEventListener('resize', updateNext, { passive: true });
+        updateNext();
+      })();
+    </script>
+    </section>
+
+  
+<script>
+/* Athoor Desktop Gallery v4 — simplified, bulletproof */
+(function() {
+  if (window.innerWidth < 750) return;
+
+  var done = false;
+  function init() {
+    if (done) return;
+
+    var list = document.querySelector('[id^="Slider-Gallery"]');
+    if (!list) return;
+
+    var slides = [];
+    for (var i = 0; i < list.children.length; i++) {
+      var ch = list.children[i];
+      if (ch.id && ch.id.indexOf('Slide-') === 0) slides.push(ch);
+    }
+    if (slides.length < 2) return;
+
+    done = true;
+    var current = 0;
+
+    function show(idx) {
+      for (var i = 0; i < slides.length; i++) {
+        if (i === idx) {
+          slides[i].setAttribute('style', 'display:flex!important;align-items:center;justify-content:center;width:100%!important;max-width:100%!important;flex:0 0 100%!important;');
+          slides[i].classList.add('is-active');
+        } else {
+          slides[i].setAttribute('style', 'display:none!important;');
+          slides[i].classList.remove('is-active');
+        }
+      }
+      current = idx;
+      var sc = document.querySelector('.slider-counter--current');
+      if (sc) sc.textContent = idx + 1;
+    }
+
+    var comp = list.closest('slider-component');
+    var prevBtn = comp ? comp.querySelector('button[name="previous"]') : null;
+    var nextBtn = comp ? comp.querySelector('button[name="next"]') : null;
+
+    function onPrev(e) {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      if (current > 0) show(current - 1);
+      return false;
+    }
+    function onNext(e) {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      if (current < slides.length - 1) show(current + 1);
+      return false;
+    }
+
+    if (prevBtn) {
+      prevBtn.onclick = null;
+      prevBtn.addEventListener('click', onPrev, true);
+    }
+    if (nextBtn) {
+      nextBtn.onclick = null;
+      nextBtn.addEventListener('click', onNext, true);
+    }
+
+    list.addEventListener('scroll', function(e) { e.stopPropagation(); }, true);
+    list.style.overflow = 'hidden';
+
+    show(0);
+
+    new MutationObserver(function(muts) {
+      for (var m = 0; m < muts.length; m++) {
+        var t = muts[m].target;
+        var idx = slides.indexOf(t);
+        if (idx === -1) continue;
+        if (idx !== current && t.style.display !== 'none') {
+          t.setAttribute('style', 'display:none!important;');
+        }
+        if (idx === current && t.style.display === 'none') {
+          t.setAttribute('style', 'display:flex!important;align-items:center;justify-content:center;width:100%!important;max-width:100%!important;flex:0 0 100%!important;');
+        }
+      }
+    }).observe(list, { childList: false, subtree: true, attributes: true, attributeFilter: ['style','class'] });
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+  window.addEventListener('load', init);
+  setTimeout(init, 50);
+  setTimeout(init, 300);
+  setTimeout(init, 1000);
+  setTimeout(init, 3000);
+})();
+
+</script>
+
+<style>
+/* ── Scarcity signal ── */
+.athoor-assurance__scarcity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.athoor-assurance__scarcity-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e05c2f;
+  flex-shrink: 0;
+  animation: athoor-pulse 1.4s ease-in-out infinite;
+}
+@keyframes athoor-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.3); }
+}
+.athoor-assurance__stock {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #b54b2e;
+  margin: 0;
+  font-weight: 600;
+}
+</style>
+
+
+
+
+{%- render 'athoor-complete-collection', product: product -%}
+
+{% schema %}
+  {
+  "name": "t:sections.main-product.name",
+  "tag": "section",
+  "class": "section",
+  "blocks": [
+  {
+  "type": "@app"
+  },
+  {
+  "type": "text",
+  "name": "t:sections.main-product.blocks.text.name",
+  "settings": [
+  {
+  "type": "text",
+  "id": "text",
+  "default": "Text block",
+  "label": "t:sections.main-product.blocks.text.settings.text.label"
+  },
+  {
+  "type": "select",
+  "id": "text_style",
+  "options": [
+  {
+  "value": "body",
+  "label": "t:sections.main-product.blocks.text.settings.text_style.options__1.label"
+  },
+  {
+  "value": "subtitle",
+  "label": "t:sections.main-product.blocks.text.settings.text_style.options__2.label"
+  },
+  {
+  "value": "uppercase",
+  "label": "t:sections.main-product.blocks.text.settings.text_style.options__3.label"
+  }
+  ],
+  "default": "body",
+  "label": "t:sections.main-product.blocks.text.settings.text_style.label"
+  }
+  ]
+  },
+  {
+  "type": "title",
+  "name": "t:sections.main-product.blocks.title.name",
+  "limit": 1
+  },
+
+  {
+  "type": "price",
+  "name": "t:sections.main-product.blocks.price.name",
+  "limit": 1
+  },
+  {
+  "type": "quantity_selector",
+  "name": "t:sections.main-product.blocks.quantity_selector.name",
+  "limit": 1
+  },
+  {
+  "type": "variant_picker",
+  "name": "t:sections.main-product.blocks.variant_picker.name",
+  "limit": 1,
+  "settings": [
+  {
+  "type": "select",
+  "id": "picker_type",
+  "options": [
+  {
+  "value": "dropdown",
+  "label": "t:sections.main-product.blocks.variant_picker.settings.picker_type.options__1.label"
+  },
+  {
+  "value": "button",
+  "label": "t:sections.main-product.blocks.variant_picker.settings.picker_type.options__2.label"
+  }
+  ],
+  "default": "button",
+  "label": "t:sections.main-product.blocks.variant_picker.settings.picker_type.label"
+  },  
+   {
+  "type": "select",
+  "id": "picker_method",
+  "options": [
+  {
+  "value": "custom_color",
+  "label": "t:sections.main-product.blocks.variant_picker.settings.picker_method.options__1.label"
+  },
+  {
+  "value": "variant_image",
+  "label": "t:sections.main-product.blocks.variant_picker.settings.picker_method.options__2.label"
+  }
+  ],
+  "default": "custom_color",
+  "label": "t:sections.main-product.blocks.variant_picker.settings.picker_method.label"
+  }
+  ]
+  },
+  
+  
+  {
+  "type": "buy_buttons",
+  "name": "t:sections.main-product.blocks.buy_buttons.name",
+  "limit": 1,
+  "settings": [
+  {
+  "type": "checkbox",
+  "id": "show_dynamic_checkout",
+  "default": true,
+  "label": "t:sections.main-product.blocks.buy_buttons.settings.show_dynamic_checkout.label",
+  "info": "t:sections.main-product.blocks.buy_buttons.settings.show_dynamic_checkout.info"
+  }
+  ]
+  },
+  {
+  "type": "description",
+  "name": "t:sections.main-product.blocks.description.name",
+  "limit": 1
+  },
+  {
+      "type": "deal",
+      "name": "t:sections.featured-product.blocks.deal.name",
+      "limit": 1
+    },
+  {
+  "type": "share",
+  "name": "t:sections.main-product.blocks.share.name",
+  "limit": 1,
+  "settings": [
+  {
+  "type": "text",
+  "id": "share_label",
+  "label": "t:sections.main-product.blocks.share.settings.text.label",
+  "default": "Share"
+  },
+  {
+  "type": "paragraph",
+  "content": "t:sections.main-product.blocks.share.settings.featured_image_info.content"
+  },
+  {
+  "type": "paragraph",
+  "content": "t:sections.main-product.blocks.share.settings.title_info.content"
+  }
+  ]
+  },
+  {
+  "type": "custom_liquid",
+  "name": "t:sections.main-product.blocks.custom_liquid.name",
+  "settings": [
+  {
+  "type": "liquid",
+  "id": "custom_liquid",
+  "label": "t:sections.main-product.blocks.custom_liquid.settings.custom_liquid.label",
+  "info": "t:sections.main-product.blocks.custom_liquid.settings.custom_liquid.info"
+  }
+  ]
+  },
+  {
+  "type": "fake_visitors",
+  "name": "t:sections.main-product.blocks.fake_visitors.name",
+  "settings": [
+  {
+  "type": "text",
+  "id": "text",
+  "label": "t:sections.main-product.blocks.fake_visitors.settings.text.label"  
+  },
+  {
+  "type": "range",
+  "id": "min_count",
+  "label": "t:sections.main-product.blocks.fake_visitors.settings.min_count.label",
+  "default": 50,
+  "min": 10,
+  "max": 100,
+  "step": 1
+  },
+  {
+  "type": "range",
+  "id": "max_count",
+  "label": "t:sections.main-product.blocks.fake_visitors.settings.max_count.label",
+  "default": 200,
+  "min": 100,
+  "max": 200,
+  "step": 1
+  }
+  ]
+  },
+    {
+  "type": "icon_text",
+  "limit": 1,
+  "name": "Icon with text",
+  "settings": [
+  {
+  "type": "text",
+  "id": "text1",
+  "label": "Title",
+  "default": "Title"
+  },
+  {
+  "type": "image_picker",
+  "id": "icon1",
+  "label": "Icon"
+  },
+  {
+  "type": "html",
+  "id": "html1",
+  "label": "Html",
+  "default": "You can add text with html tag here"
+  },    
+  {
+  "type": "url",
+  "id": "link1",
+  "label": "Link"
+  },
+  {
+  "type": "color",
+  "id": "text1_color",
+  "label": "Heading Color",
+  "default": "#000"
+  },
+  {
+  "type": "color",
+  "id": "html1_color",
+  "label": " Description color",
+  "default": "#000"
+   },  
+  {
+  "type": "text",
+  "id": "text2",
+  "label": "Title",
+  "default": "Title"
+  },  
+  {
+  "type": "image_picker",
+  "id": "icon2",
+  "label": "Icon"
+  },
+  {
+  "type": "html",
+  "id": "html2",
+  "label": "Html",
+  "default": "You can add text with html tag here"
+  },
+  {
+  "type": "url",
+  "id": "link2",
+  "label": "Link"
+  },
+  {
+  "type": "color",
+  "id": "text2_color",
+  "label": "Heading Color",
+  "default": "#000"
+  },
+  {
+  "type": "color",
+  "id": "html2_color",
+  "label": " Description color",
+  "default": "#000"
+   },  
+    {
+  "type": "text",
+  "id": "text3",
+  "label": "Title",
+  "default": "Title"
+  },
+  {
+  "type": "image_picker",
+  "id": "icon3",
+  "label": "Icon"
+  },
+  {
+  "type": "html",
+  "id": "html3",
+  "label": "Html",
+  "default": "You can add text with html tag here"
+  },
+  {
+  "type": "url",
+  "id": "link3",
+  "label": "Link"
+  },
+  {
+  "type": "color",
+  "id": "text3_color",
+  "label": "Heading Color",
+  "default": "#000"
+  },
+  {
+  "type": "color",
+  "id": "html3_color",
+  "label": " Description color",
+  "default": "#000"
+  }  
+  ]
+  },
+  
+  {
+  "type": "fake_sales",
+  "name": "t:sections.main-product.blocks.fake_sales.name",
+  "settings": [
+  
+  {
+        "type": "range",
+        "id": "minqty",
+        "label": "t:sections.main-product.blocks.fake_sales.settings.minqty.label",
+        "default": 20,
+        "min": 1,
+        "max": 100,
+        "step": 1
+      },
+      {
+        "type": "range",
+        "id": "maxqty",
+         "label": "t:sections.main-product.blocks.fake_sales.settings.maxqty.label",
+        "default": 30,
+        "min": 1,
+        "max": 100,
+        "step": 1
+      },
+      {
+        "type": "text",
+        "id": "item_sold",
+         "label": "t:sections.main-product.blocks.fake_sales.settings.item_sold.label",
+        "default": "Sold"
+      },
+      {
+        "type": "text",
+        "id": "products",
+        "label": "t:sections.main-product.blocks.fake_sales.settings.products.label",
+        "default": "Products in last"
+      },
+      {
+        "type": "text",
+        "id": "hours",
+        "label": "t:sections.main-product.blocks.fake_sales.settings.hours.label",
+        "default": "Hours"
+      }
+  ]
+  },
+  
+  
+  
+  {
+  "type": "collapsible_tab",
+  "name": "t:sections.main-product.blocks.collapsible_tab.name",
+  "settings": [
+  {
+  "type": "text",
+  "id": "heading",
+  "default": "Collapsible row",
+  "info": "t:sections.main-product.blocks.collapsible_tab.settings.heading.info",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.heading.label"
+  },
+  {
+  "type": "select",
+  "id": "icon",
+  "options": [
+  {
+  "value": "none",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__1.label"
+  },
+  {
+  "value": "apple",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__2.label"
+  },
+  {
+  "value": "banana",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__3.label"
+  },
+  {
+  "value": "bottle",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__4.label"
+  },
+  {
+  "value": "box",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__5.label"
+  },
+  {
+  "value": "carrot",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__6.label"
+  },
+  {
+  "value": "chat_bubble",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__7.label"
+  },
+  {
+  "value": "check_mark",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__8.label"
+  },
+  {
+  "value": "clipboard",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__9.label"
+  },
+  {
+  "value": "dairy",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__10.label"
+  },
+  {
+  "value": "dairy_free",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__11.label"
+  },
+  {
+  "value": "dryer",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__12.label"
+  },
+  {
+  "value": "eye",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__13.label"
+  },
+  {
+  "value": "fire",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__14.label"
+  },
+  {
+  "value": "gluten_free",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__15.label"
+  },
+  {
+  "value": "heart",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__16.label"
+  },
+  {
+  "value": "iron",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__17.label"
+  },
+  {
+  "value": "leaf",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__18.label"
+  },
+  {
+  "value": "leather",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__19.label"
+  },
+  {
+  "value": "lightning_bolt",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__20.label"
+  },
+  {
+  "value": "lipstick",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__21.label"
+  },
+  {
+  "value": "lock",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__22.label"
+  },
+  {
+  "value": "map_pin",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__23.label"
+  },
+  {
+  "value": "nut_free",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__24.label"
+  },
+  {
+  "value": "pants",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__25.label"
+  },
+  {
+  "value": "paw_print",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__26.label"
+  },
+  {
+  "value": "pepper",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__27.label"
+  },
+  {
+  "value": "perfume",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__28.label"
+  },
+  {
+  "value": "plane",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__29.label"
+  },
+  {
+  "value": "plant",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__30.label"
+  },
+  {
+  "value": "price_tag",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__31.label"
+  },
+  {
+  "value": "question_mark",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__32.label"
+  },
+  {
+  "value": "recycle",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__33.label"
+  },
+  {
+  "value": "return",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__34.label"
+  },
+  {
+  "value": "ruler",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__35.label"
+  },
+  {
+  "value": "serving_dish",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__36.label"
+  },
+  {
+  "value": "shirt",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__37.label"
+  },
+  {
+  "value": "shoe",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__38.label"
+  },
+  {
+  "value": "silhouette",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__39.label"
+  },
+  {
+  "value": "snowflake",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__40.label"
+  },
+  {
+  "value": "star",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__41.label"
+  },
+  {
+  "value": "stopwatch",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__42.label"
+  },
+  {
+  "value": "truck",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__43.label"
+  },
+  {
+  "value": "washing",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.options__44.label"
+  }
+  ],
+  "default": "check_mark",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.icon.label"
+  },
+  {
+  "type": "richtext",
+  "id": "content",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.content.label"
+  },
+  {
+  "type": "page",
+  "id": "page",
+  "label": "t:sections.main-product.blocks.collapsible_tab.settings.page.label"
+  }
+  ]
+  },
+  {
+  "type": "popup",
+  "name": "t:sections.main-product.blocks.popup.name",
+  "settings": [
+  {
+  "type": "text",
+  "id": "text",
+  "default": "Pop-up link text",
+  "label": "t:sections.main-product.blocks.popup.settings.link_label.label"
+  },
+  {
+  "id": "page",
+  "type": "page",
+  "label": "t:sections.main-product.blocks.popup.settings.page.label"
+  }
+  ]
+  },
+  {
+  "type": "rating",
+  "name": "t:sections.main-product.blocks.rating.name",
+  "limit": 1,
+  "settings": [
+  {
+  "type": "paragraph",
+  "content": "t:sections.main-product.blocks.rating.settings.paragraph.content"
+  }
+  ]
+  }
+  ],
+  "settings": [
+  {"type":"checkbox","id":"editorial_story","label":"Use fragrance editorial preview","default":false,"info":"Consolidates description and places pairings below the Fragrance storytelling section for the three signature fragrances."},
+  {
+  "type": "checkbox",
+  "id": "enable_sticky_info",
+  "default": true,
+  "label": "t:sections.main-product.settings.enable_sticky_info.label"
+  },
+  {
+  "type": "header",
+  "content": "t:sections.main-product.settings.header.content",
+  "info": "t:sections.main-product.settings.header.info"
+  },
+  {
+      "type":"checkbox",
+      "id":"page_full_width",
+       "default": false,
+      "label": "t:sections.all.page_full_width.label"
+    },
+    {
+      "type":"checkbox",
+      "id":"page_full_width_spacing",
+       "default": false,
+      "label": "t:sections.all.page_full_width_spacing.label"
+  },
+  {
+  "type": "select",
+  "id": "gallery_layout",
+  "options": [
+  {
+  "value": "stacked",
+  "label": "t:sections.main-product.settings.gallery_layout.options__1.label"
+  },
+  {
+  "value": "thumbnail",
+  "label": "t:sections.main-product.settings.gallery_layout.options__2.label"
+  },
+  {
+  "value": "thumbnail_slider",
+  "label": "t:sections.main-product.settings.gallery_layout.options__3.label"
+  }
+  ],
+  "default": "stacked",
+  "label": "t:sections.main-product.settings.gallery_layout.label"
+  },
+  {
+  "type": "select",
+  "id": "media_size",
+  "options": [
+  {
+  "value": "small",
+  "label": "t:sections.main-product.settings.media_size.options__1.label"
+  },
+  {
+  "value": "medium",
+  "label": "t:sections.main-product.settings.media_size.options__2.label"
+  },
+  {
+  "value": "large",
+  "label": "t:sections.main-product.settings.media_size.options__3.label"
+  }
+  ],
+  "default": "large",
+  "label": "t:sections.main-product.settings.media_size.label",
+  "info": "t:sections.main-product.settings.media_size.info"
+  },  
+  {
+  "type": "checkbox",
+  "id": "hide_variants",
+  "default": false,
+  "label": "t:sections.main-product.settings.hide_variants.label"
+  },
+  {
+  "type": "checkbox",
+  "id": "enable_video_looping",
+  "default": false,
+  "label": "t:sections.main-product.settings.enable_video_looping.label"
+  },
+  {
+  "type": "select",
+  "id": "tab-position",
+  "options": [
+  {
+  "value": "top-right",
+  "label": "t:sections.main-product.settings.tab-position.options__1.label"
+  },
+  {
+  "value": "bottom",
+  "label": "t:sections.main-product.settings.tab-position.options__2.label"
+  }
+  ],
+  "default": "bottom",
+  "label": "t:sections.main-product.settings.tab-position.label"
+  },
+  {
+  "type": "header",
+  "content": "t:sections.all.padding.section_padding_heading"
+  },
+    {
+  "type": "checkbox",
+  "id": "show_wishlist",
+  "default": false,
+  "label": "t:sections.main-product.settings.show_wishlist.label"
+  },     
+  {
+  "type": "range",
+  "id": "padding_top",
+  "min": 0,
+  "max": 100,
+  "step": 4,
+  "unit": "px",
+  "label": "t:sections.all.padding.padding_top",
+  "default": 36
+  },
+  {
+  "type": "range",
+  "id": "padding_bottom",
+  "min": 0,
+  "max": 100,
+  "step": 4,
+  "unit": "px",
+  "label": "t:sections.all.padding.padding_bottom",
+  "default": 36
+  }
+  ]
+  }
+  {% endschema %}

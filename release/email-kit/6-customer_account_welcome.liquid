@@ -1,0 +1,186 @@
+{% assign buyer_email_rtl = false %}{% if locale_direction == 'rtl' %}{% assign buyer_email_rtl = true %}{% endif %}{% capture email_title %}Welcome to {{ shop.name }}!{% endcapture %}{% capture email_heading %}Welcome to {% if buyer_email_rtl == true %}&rlm;&lrm;<span dir="auto" style="display: inline-block; unicode-bidi: isolate; font-size: inherit;">{% endif %}{{ shop.name }}{% if buyer_email_rtl == true %}</span>&lrm;&rlm;{% endif %}!{% endcapture %}
+{% capture email_body %}You've activated your customer account. Next time you shop with us, log in for faster checkout.{% endcapture %}
+
+<!DOCTYPE html>
+<html lang="en"{% if buyer_email_rtl %} dir="rtl"{% endif %}>
+  <head>
+  <title>{{ email_title }}</title>
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+  <meta name="viewport" content="width=device-width">
+  <link rel="stylesheet" type="text/css" href="/assets/notifications/styles.css">
+  <style>
+    .button__cell { background: {{ shop.email_accent_color }}; }
+    .actions-buttons .button__cell--primary { background-color: {{ shop.email_accent_color }}; }
+    .actions-buttons .button__cell--outlined .button__text { color: {{ shop.email_accent_color }}; }
+    a, a:hover, a:active, a:visited { color: {{ shop.email_accent_color }}; }
+  </style>
+  <style>
+    /* ATHOOR brand layer v2 (visual only; all default structure, variables and links preserved) */
+    body, .body { background-color: #F4F0E9 !important; }
+    body, td, p, span, li, h1, h2, h3, h4 { font-family: 'Manrope', 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #1a1a1a; }
+    .container { max-width: 580px !important; }
+    .section__cell, .content__cell, .footer__cell { padding: 26px 0 !important; }
+    .header { padding: 22px 0 14px !important; border-bottom: 1px solid #E3DCD0; }
+    .header .shop-name__cell { vertical-align: middle; }
+    .shop-name__text { display: none !important; mso-hide: all; }
+    .shop-name__text a, .shop-name__text { font-family: 'Gilda Display', Georgia, 'Times New Roman', serif !important; font-size: 17px !important; letter-spacing: .2em; text-transform: uppercase; color: #1a1a1a !important; font-weight: 400 !important; }
+    .order-number__text { font-size: 11px !important; letter-spacing: .16em; text-transform: uppercase; color: #84692d !important; }
+    h2 { font-family: 'Gilda Display', Georgia, 'Times New Roman', serif !important; font-size: 24px !important; font-weight: 400 !important; letter-spacing: .01em; margin: 0 0 6px !important; }
+    h3 { font-size: 12px !important; font-weight: 600 !important; letter-spacing: .18em; text-transform: uppercase; color: #84692d !important; margin: 0 0 14px !important; }
+    h4 { font-size: 11px !important; font-weight: 600 !important; letter-spacing: .14em; text-transform: uppercase; color: #5c5750 !important; }
+    p, td { font-size: 14px; line-height: 1.6; }
+    .section__content { padding: 16px 0 !important; }
+    .section { border-top: 1px solid #E3DCD0 !important; }
+    /* Actions: one charcoal primary, quieter secondary */
+    .actions { margin-top: 16px !important; }
+    .button__cell { background: #1a1a1a !important; border-radius: 2px !important; }
+    .button__text { color: #F4F0E9 !important; letter-spacing: .16em; text-transform: uppercase; font-size: 12px !important; padding: 13px 18px !important; line-height: 1.4 !important; }
+    .button__cell--shop-app { background: #6b655c !important; }
+    .button__text--shop-app { font-size: 11px !important; letter-spacing: .12em; padding: 13px 14px !important; }
+    .link__cell { padding-top: 0 !important; }
+    .link__cell, .link__cell a { font-size: 13px !important; }
+    .link__cell a, a, a:hover, a:active, a:visited { color: #84692d; }
+    /* Order summary takes priority */
+    .order-list__item-title { font-size: 15px !important; font-weight: 600 !important; letter-spacing: .03em; color: #1a1a1a !important; }
+    .order-list__item-price { font-size: 15px !important; color: #1a1a1a !important; }
+    .order-list__product-image { border-radius: 2px !important; border-color: #E3DCD0 !important; }
+    .order-list__item-variant, .order-list__item-description, .subtotal-line__title p span { color: #5c5750 !important; }
+    .subtotal-line__value strong, .subtotal-table--total .subtotal-line__value strong { color: #1a1a1a !important; }
+    .subtotal-table--total td { border-top: 1px solid #B8960C !important; }
+    .footer__cell p, .disclaimer__subtext { color: #5c5750 !important; font-size: 12px !important; }
+    .disclaimer__subtext a { font-size: 12px !important; }
+    .athoor-card { background: #FFFFFF; border: 1px solid #E3DCD0; border-top: 2px solid #B8960C; padding: 12px 16px; }
+    .athoor-eyebrow { margin: 0 0 3px; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: #84692d; }
+    .athoor-line { margin: 0; font-size: 14px; line-height: 1.55; color: #1a1a1a; }
+    .athoor-card strong, .athoor-card a, .athoor-card del { font-size: inherit !important; }
+    .athoor-muted { margin: 2px 0 0; font-size: 13px; line-height: 1.55; color: #5c5750; }
+    .athoor-rows { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    .athoor-rows td { padding: 8px 0; border-top: 1px solid #EFE8DC; vertical-align: top; font-size: 14px; }
+    .athoor-rows .athoor-k { width: 38%; padding-right: 12px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: #84692d; }
+    @media (max-width: 600px) {
+      .container { width: 90% !important; max-width: 90% !important; }
+      .section__cell, .content__cell, .footer__cell { padding: 20px 0 !important; }
+      h2 { font-size: 22px !important; }
+      .content__cell p, .athoor-line, .athoor-rows td { font-size: 15px !important; }
+      .athoor-muted { font-size: 14px !important; }
+      .actions-buttons td { display: block !important; width: 100% !important; }
+      .button__cell--separator { height: 10px !important; }
+      .button__text { padding: 14px 16px !important; font-size: 12px !important; }
+      .order-list__item-title, .order-list__item-price { font-size: 15px !important; }
+      .athoor-rows td { display: block !important; width: auto !important; }
+      .athoor-rows .athoor-k { padding: 10px 0 2px !important; font-size: 11px !important; }
+      .athoor-rows td + td { border-top: 0 !important; padding-top: 0 !important; }
+      .athoor-card p.athoor-eyebrow { font-size: 11px !important; }
+    }
+  </style>
+</head>
+
+  <body>
+    <table role="presentation" class="body{% if buyer_email_rtl %} buyer-email-rtl{% endif %}"{% if buyer_email_rtl %} dir="rtl"{% endif %}>
+      <tr>
+        <td>
+          <table role="presentation" class="header row">
+  <tr>
+    <td class="header__cell">
+      <center>
+
+        <table role="presentation" class="container"{% if buyer_email_rtl == true %} dir="rtl"{% endif %}>
+          <tr>
+            <td>
+
+              <table role="presentation" class="row">
+                <tr>
+                  <td class="shop-name__cell"{% if buyer_email_rtl == true %} align="right"{% endif %}>
+                    {%- if shop.email_logo_url %}
+                      <img src="{{shop.email_logo_url}}" alt="{{ shop.name }}" width="{{ shop.email_logo_width }}">
+                    {%- else %}
+                      <img src="https://cdn.shopify.com/s/files/1/0954/4613/9219/files/BD8D1990-C753-4FBE-A113-AD26C033A99E-removebg-preview_1_1.png" alt="My Athoor London" width="118" style="display:block;margin:0;border:0;">
+                      <h1 class="shop-name__text">
+                        <a href="{{shop.url}}">{% if buyer_email_rtl == true %}&rlm;&lrm;<span dir="auto" style="display: inline-block; unicode-bidi: isolate; font-size: inherit;">{% endif %}{{ shop.name }}{% if buyer_email_rtl == true %}</span>&lrm;&rlm;{% endif %}</a>
+                      </h1>
+                    {%- endif %}
+                  </td>
+
+                </tr>
+              </table>
+
+            </td>
+          </tr>
+        </table>
+
+      </center>
+    </td>
+  </tr>
+</table>
+
+          <table role="presentation" class="row content">
+  <tr>
+    <td class="content__cell">
+      <center>
+        <table role="presentation" class="container"{% if buyer_email_rtl == true %} dir="rtl"{% endif %}>
+          <tr>
+            <td>
+              
+            <h2>{{ email_heading }}</h2>
+            <p>{{ email_body }}</p>
+            <div class="athoor-card" style="margin:14px 0 4px;">
+              <p class="athoor-eyebrow">Your membership benefits</p>
+              <table role="presentation" class="athoor-rows">
+                {%- comment -%}WELCOME675 = segment "subscribed, first order"; the privilege unlocks on a first paid purchase.{%- endcomment -%}
+                {%- assign ath_first = false -%}{%- if customer and customer.orders_count == 0 -%}{%- assign ath_first = true -%}{%- endif -%}
+                {%- if ath_first and customer.accepts_marketing -%}
+                <tr><td class="athoor-k">Welcome offer</td><td><strong>£6.75 off your first bottle</strong> with code <strong>WELCOME675</strong>.<br><span class="athoor-muted">After the discount: Identity £43.25 &middot; Old Money and Gissah D&rsquo;Aura £38.25.</span></td></tr>
+                {%- elsif ath_first -%}
+                <tr><td class="athoor-k">Welcome offer</td><td><strong>£6.75 off your first bottle</strong> with code <strong>WELCOME675</strong> when you subscribe to our emails.<br><span class="athoor-muted">After the discount: Identity £43.25 &middot; Old Money and Gissah D&rsquo;Aura £38.25.</span></td></tr>
+                {%- endif -%}
+                {%- if ath_first -%}
+                <tr><td class="athoor-k">Delivery Privilege</td><td>One complimentary UK delivery on a repeat order of £35+ within 30 days of your first paid purchase.<br><span class="athoor-muted">Shown in My Athoor once confirmed.</span></td></tr>
+                {%- endif -%}
+                <tr><td class="athoor-k">UK delivery</td><td>Complimentary on orders of £60+, £2.99 below.<br><span class="athoor-muted">No fees, no subscription.</span></td></tr>
+              </table>
+            </div>
+            {% if shop.url %}
+              <table role="presentation" class="row actions">
+                <tr>
+                  <td class="actions__cell">
+                    <table role="presentation" class="button main-action-cell">
+                      <tr>
+                        <td class="button__cell"><a href="{{ shop.url }}" class="button__text">Visit our store</a></td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            {% endif %}
+
+            </td>
+          </tr>
+        </table>
+      </center>
+    </td>
+  </tr>
+</table>
+          <table role="presentation" class="row footer">
+  <tr>
+    <td class="footer__cell">
+      <center>
+        <table role="presentation" class="container"{% if buyer_email_rtl == true %} dir="rtl"{% endif %}>
+          <tr>
+            <td>
+              
+              <p class="disclaimer__subtext">If you have any questions, reply to this email or contact us at <a href="mailto:{{ shop.email }}">{% if buyer_email_rtl == true %}<span dir="ltr" style="display: inline-block; unicode-bidi: isolate; font-size: inherit;">{% endif %}{{ shop.email }}{% if buyer_email_rtl == true %}</span>{% endif %}</a>.<!-- shopify-managed-taxes-footer --></p>
+            </td>
+          </tr>
+        </table>
+      </center>
+    </td>
+  </tr>
+</table>
+
+<img src="{{ 'notifications/spacer.png' | shopify_asset_url }}" class="spacer" height="1" alt="" />
+
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
