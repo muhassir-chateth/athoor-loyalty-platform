@@ -56,3 +56,10 @@ Landed cost = per 50 ml bottle, ex-VAT (recoverable import VAT excluded): purcha
 
 ## Gate 6 mechanics (corrected)
 Pushing to `main` is blocked for Kiro by design. Gate 6 = owner merges a PR `console/phase1 → main` (after Gate 5), then Kiro runs "Deploy latest commit" for exactly that commit, then the smoke and sync checks. Because auto-deploy is off, a merge alone never deploys, so the migrations-before-code order is safe.
+
+## Update 2026-12-13 22:50 UTC — Gates 3, 4a, 4b
+- **Gate 3 closed:** `athoor-loyalty-service-6` active; permissions accepted by the owner (Shopify app history); compliance webhooks → production `/webhooks/shopify`; health ok, 0 display-write failures.
+- **Gate 4a applied (4 settings):** sign-ups off; Site URL and redirect allow-list = production console; minimum password 12. Evidence: `evidence/release/gate4-before-2026-12-13.json` / `gate4-after-…`.
+- **Gate 4b closed:** one auth user `d22f623d-b261-4bbb-9531-81ea47d21af1`: email provider, confirmed 22:37:34, password set, not banned, 0 MFA factors, 1 session. No second account or invite created. MFA enrolment happens at the first console sign-in (Gate 7).
+- **Gate 4c script:** now bound to that user id (no email in SQL); refuses unless exactly one auth user exists, it is confirmed and not banned, no staff row exists and `staff_members` exists. Rehearsed: 5 cases.
+- **Gate 5 pre-checks passed (read-only):** migrations directory identical to the Gate 2 rehearsed set (0 differences); production `pgmigrations` = the expected 23 (identical order); pooler certificate verifies against the pinned Supabase root CA (`aws-0-eu-west-2.pooler.supabase.com`, ports 5432 and 6543); backup workflow 440205587 active; GitHub CLI authenticated; Postgres 17 client present.
