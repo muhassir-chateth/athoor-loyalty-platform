@@ -338,7 +338,7 @@
     return data;
   }
   /** Confirmation dialog. One Idempotency-Key per opening: a double submit replays the first result. */
-  function actionDialog({ title, intro, fields = [], confirm = "Confirm", danger = false, typed = null, submit }) {
+  function actionDialog({ title, intro, fields = [], confirm = "Confirm", danger = false, info = false, typed = null, submit }) {
     const key = newKey(); let dupOk = false;
     const err = h("p", { class: "err", role: "alert" });
     const inputs = fields.map((f) => { const id = "f_" + f.name + "_" + key.slice(0, 6);
@@ -351,7 +351,7 @@
     if (typedIn) { btn.disabled = true; typedIn.addEventListener("input", () => { btn.disabled = typedIn.value !== typed; }); }
     const form = h("form", { class: "dlg-body", novalidate: false }, h("h2", {}, title), intro ? h("div", { class: "dlg-intro" }, intro) : null, inputs,
       typed ? h("div", { class: "fld" }, h("label", {}, "Type ", h("span", { class: "mono" }, typed), " to confirm"), typedIn) : null, err,
-      h("div", { class: "dlg-actions" }, h("button", { class: "btn2", type: "button", onclick: () => dlg.close() }, "Cancel"), btn));
+      h("div", { class: "dlg-actions" }, info ? null : h("button", { class: "btn2", type: "button", onclick: () => dlg.close() }, "Cancel"), btn));
     const dlg = h("dialog", { class: "dlg", "aria-label": title }, form);
     form.addEventListener("submit", async (e) => { e.preventDefault(); const fd = Object.fromEntries(new FormData(form)); delete fd.__typed; btn.disabled = true; err.textContent = "";
       try { await submit(fd, key, dupOk); dlg.close(); say(title + " — done."); }
@@ -378,10 +378,10 @@
     const lines = [h("p", {}, "This permanently removes personal data. It cannot be undone."),
       h("ul", { class: "notes" },
         h("li", {}, sh ? (sh.method === "customerDelete" ? "Shopify: customer deleted (no orders, so Shopify allows deletion)." : sh.method === "customerRequestDataErasure" ? "Shopify: has " + sh.numberOfOrders + " order(s). Shopify only allows a data-erasure request, which this app is not yet permitted to send. Nothing will be changed." : "Shopify: not found (already deleted).") : "Shopify: unavailable."),
-        h("li", {}, L ? "Loyalty: personal data removed from " + Object.entries(L.deleted).filter(([, n]) => n).map(([t, n]) => t.replace(/_/g, " ") + " (" + n + ")").join(", ") + (L.emailRedacted ? "; email anonymised." : ".") : "Loyalty: no membership record."),
+        h("li", {}, !L ? "Loyalty: no membership record." : sh && sh.method === "customerRequestDataErasure" ? "Loyalty: not changed. Shopify must erase the customer first; its customers/redact notice then queues the loyalty anonymisation." : (() => { const t = Object.entries(L.deleted).filter(([, n]) => n).map(([k, n]) => k.replace(/_/g, " ") + " (" + n + ")"); return "Loyalty: " + (t.length ? "personal data removed from " + t.join(", ") + "; " : "") + (L.emailRedacted ? "email and profile anonymised." : "profile anonymised."); })()),
         h("li", {}, "Retained by law and for audit: " + ntxt(R.ledgerEntries) + " ledger entries (balance " + ntxt(R.pointsBalance) + " points), " + ntxt(R.issuedVouchers) + " issued voucher(s), audit history and erasure requests."))];
     const blocked = sh && sh.method === "customerRequestDataErasure";
-    actionDialog({ title: "Erase customer", intro: lines, danger: true, typed: blocked ? null : p.confirmPhrase, confirm: blocked ? "Close" : "Erase permanently",
+    actionDialog({ title: blocked ? "Erasure not available yet" : "Erase customer", intro: lines, danger: !blocked, info: blocked, typed: blocked ? null : p.confirmPhrase, confirm: blocked ? "Close" : "Erase permanently",
       submit: async (_fd, k) => { if (blocked) return; await apiPost("/console/c360/" + encodeURIComponent(key) + "/erasure", { confirm: p.confirmPhrase }, k); location.hash = "#/customers?fresh=1"; } });
   }
   function deliveryConfirm(c, key) {
