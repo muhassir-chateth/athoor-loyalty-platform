@@ -140,6 +140,8 @@ export interface AdminRouterOptions {
   /** Customer 360 (Increment 1): Shopify + ledger merged, read-only. */
   customer360?: Customer360;
   executive?: import("./executive.js").ExecutiveAnalytics;
+  /** Owner-only financial model and profitability warnings (Addendum 02 §5). */
+  finance?: import("./finance.js").FinanceDeps;
   /** Increment 5: staff management, operation guard, Owner erasure. */
   /** STAFF_OPERATIONS_ENABLED: when false, every staff-session POST is refused at the API (read-only console). */
   staffOperationsEnabled?: boolean;
@@ -288,6 +290,14 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
   });
 
   // Customer 360 directory + profile (Increment 1). Read-only; PII masked server-side for Support.
+  const fin = opts.finance;
+  if (fin) {
+    app.get("/console/finance", async (_req, reply) => {
+      reply.header("cache-control", "no-store");
+      const { financeReport } = await import("./finance.js");
+      return financeReport(fin);
+    });
+  }
   const exec = opts.executive;
   if (exec) {
     app.get("/console/executive", async (req, reply) => {

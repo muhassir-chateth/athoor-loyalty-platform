@@ -109,6 +109,7 @@ import {
 } from "./admin/benefitRequests.js";
 import { PgDeviceTokenStore } from "./devices/deviceTokens.js";
 import { registerReconciliationJob, runReconciliation } from "./reconciliation/reconcile.js";
+import { shopifyDiscountReader } from "./admin/finance.js";
 import { createStaleAnalyticsRefresher } from "./admin/lazyAnalyticsRefresh.js";
 import { ANALYTICS_REFRESH_JOB } from "./admin/analyticsService.js";
 import { PgAnalyticsDataSource } from "./admin/pgAnalyticsDataSource.js";
@@ -552,6 +553,12 @@ async function main(): Promise<void> {
     // Increment 5: Owner staff management, idempotent/duplicate-guarded operations, Owner erasure (reuses audit, idempotency, redaction).
     staffOperationsEnabled: config.staffConsole.enabled && config.staffConsole.operationsEnabled,
     staffOps: config.staffConsole.enabled ? { admin: new PgStaffAdmin(pool, auditRecorder), guard: new OperationGuard(new PgIdempotencyStore(pool)), erasure: new CustomerErasure(pool, pgTransactor(pool as any), consoleShopifyReader) } : undefined,
+    finance: config.staffConsole.enabled
+      ? {
+          configRaw: () => process.env.FINANCE_MODEL_CONFIG,
+          ...(adminToken ? { discounts: shopifyDiscountReader((q, v) => new ShopifyGraphqlTransport(config.shopify.shopDomain, adminToken).request(q, v)) } : {}),
+        }
+      : undefined,
     executive: config.staffConsole.enabled ? new ExecutiveAnalytics(consoleShopifyReader, new PgExecutiveSource(pool), new PgConsoleReadSource(pool)) : undefined,
     consoleStatic: config.staffConsole.enabled
       ? { supabaseUrl: config.staffConsole.supabaseUrl!, supabaseAnonKey: config.staffConsole.supabaseAnonKey!, environmentLabel: config.shopify.shopDomain.includes("staging") ? "Staging" : "Live" }

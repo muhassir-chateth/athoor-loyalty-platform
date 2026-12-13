@@ -139,6 +139,7 @@
     { id: "operations", t: "Operations", i: "reward", roles: ["owner", "manager", "support"] },
     { id: "audit", t: "Audit history", i: "audit", roles: ["owner", "manager"] },
     { id: "staff", t: "Staff", i: "staff", roles: ["owner"] },
+    { id: "finance", t: "Finance", i: "analytics", roles: ["owner"] },
   ];
   async function enterConsole() {
     if (jwtClaims(S.access).aal !== "aal2") return mfaStep();
@@ -153,11 +154,43 @@
     if (!S.me) return;
     const [path, qs] = location.hash.slice(2).split("?"); const [sec, arg] = path.split("/");
     for (const a of $("nav").querySelectorAll("a")) { a.removeAttribute("aria-current"); if (a.dataset.s === (sec === "customer" ? "customers" : sec)) a.setAttribute("aria-current", "page"); }
-    const run = { overview: () => overviewView(new URLSearchParams(qs || "")), customers: () => customersView(new URLSearchParams(qs || "")), customer: () => customerView(decodeURIComponent(arg || ""), new URLSearchParams(qs || "")), liabilities: liabilitiesView, analytics: () => analyticsView(new URLSearchParams(qs || "")), audit: auditView, staff: staffView, operations: operationsView }[sec] || (() => overviewView(new URLSearchParams()));
+    const run = { overview: () => overviewView(new URLSearchParams(qs || "")), customers: () => customersView(new URLSearchParams(qs || "")), customer: () => customerView(decodeURIComponent(arg || ""), new URLSearchParams(qs || "")), liabilities: liabilitiesView, analytics: () => analyticsView(new URLSearchParams(qs || "")), audit: auditView, staff: staffView, operations: operationsView, finance: financeView }[sec] || (() => overviewView(new URLSearchParams()));
     render(h("p", { class: "muted center pad" }, "Loading…"));
     Promise.resolve(run()).catch((e) => { if (e.message !== "unauthorised") render(h("h1", {}, "Unable to load"), h("p", { class: "err" }, e.message)); });
   }
 
+  // ---------- Owner-only financial model (Addendum 02 §5) ----------
+  const WARN = { ok: ["OK", "ok"], low: ["Low margin", "warn"], loss: ["Loss-making", "bad"], below_minimum: ["Below approved minimum", "bad"] };
+  const OFFER_ST = { approved_active: ["Live", "ok"], approved_inactive: ["Approved · not active", "ghost"], approved_until: ["Live until 11 Jan", "info"] };
+  const chipOf = (m, k) => h("span", { class: "chip " + ((m[k] || [k, "ghost"])[1]) }, (m[k] || [k])[0]);
+  async function financeView() {
+    const F = await api("/console/finance");
+    const c = F.config;
+    render(head("Finance", "Owner only · provisional figures · " + date(F.generatedAt)),
+      F.configSource === "defaults" ? h("div", { class: "notice", role: "status" }, (F.configError ? F.configError + ". " : "") + "Showing the Addendum 02 figures. Edit them in Render → FINANCE_MODEL_CONFIG (owner only).") : null,
+      h("div", { class: "section" }, h("h2", {}, "Assumptions"), table([{ t: "Input", v: (r) => r[0] }, { t: "Value", n: 1, v: (r) => r[1] }], [
+        ["Landed cost · Identity / Old Money / Gissah D’Aura", gbp(c.landedCostGBP.identity) + " / " + gbp(c.landedCostGBP.oldMoney) + " / " + gbp(c.landedCostGBP.gissah)],
+        ["Packaging per bottle (stress)", gbp(c.packagingPerBottleGBP) + " (" + gbp(c.packagingStressPerBottleGBP) + ")"],
+        ["Postage per order", gbp(c.postagePerOrderGBP)], ["Delivery charged · free from", gbp(c.deliveryChargeGBP) + " · " + gbp(c.freeDeliveryFromGBP)],
+        ["Payment fee", (c.paymentFeePct * 100).toFixed(1) + "% + " + gbp(c.paymentFeeFixedGBP)], ["VAT", (c.vatRate * 100) + "% (price ÷ 6)"],
+        ["Reward provision", "5p per point × " + Math.round(c.redemptionRate * 100) + "% redeemed"], ["Low-margin warning below", gbp(c.warnBelowContributionGBP)],
+      ])),
+      h("div", { class: "section" }, h("h2", {}, "Contribution per order"), table([
+        { t: "Product", v: (r) => r.product }, { t: "Offer", v: (r) => r.offer }, { t: "Status", sm: 1, v: (r) => chipOf(OFFER_ST, r.status) },
+        { t: "Price", n: 1, v: (r) => gbp(r.priceGBP) }, { t: "Delivery", n: 1, sm: 1, v: (r) => gbp(r.economics.deliveryCollectedGBP) },
+        { t: "Points", n: 1, sm: 1, v: (r) => int(r.economics.pointsEarned) }, { t: "Contribution", n: 1, v: (r) => gbp(r.economics.contributionGBP) },
+        { t: "At £3 packaging", n: 1, sm: 1, v: (r) => gbp(r.economics.contributionStressGBP) }, { t: "Check", v: (r) => chipOf(WARN, r.warning) },
+      ], F.offers)),
+      h("div", { class: "section" }, h("h2", {}, "Active Shopify discount codes"),
+        F.discounts === null ? h("p", { class: "unavail" }, F.discountsError || "Unavailable") : F.discounts.length === 0 ? h("p", { class: "muted small" }, "No active codes.") :
+        table([{ t: "Code", v: (d) => d.code }, { t: "Plan", v: (d) => h("span", { class: "chip " + (d.approved ? "ok" : "bad") }, d.approved ? "Approved" : "Not approved") },
+          { t: "Detail", v: (d) => d.reason + (d.flags.length ? " · " + d.flags.join(" · ") : "") },
+          { t: "Lowest price", sm: 1, v: (d) => d.lowestPrices.length ? d.lowestPrices.filter((p) => /50ML$/.test(p.sku)).map((p) => p.sku.replace("MAL-", "").replace("-50ML", "") + " " + gbp(p.priceGBP)).join(", ") : "—" },
+          { t: "Used", n: 1, sm: 1, v: (d) => int(d.used) }, { t: "Ends", sm: 1, v: (d) => (d.endsAt ? date(d.endsAt) : h("span", { class: "chip warn" }, "No end date")) }], F.discounts)),
+      h("div", { class: "section" }, h("h2", {}, "Break-even"), h("p", { class: "small" }, "Monthly overhead " + gbp(F.breakEven.monthlyOverheadGBP) + ": about " +
+        Object.entries(F.breakEven.ordersPerMonthAtFullPrice).map(([k, v]) => v + " full-price " + ({ "MAL-IDE-50ML": "Identity", "MAL-OLM-50ML": "Old Money", "MAL-GDA-50ML": "Gissah D’Aura" }[k] || k) + " orders").join(", or ") + " a month."),
+        h("ul", { class: "small muted" }, ...F.notes.map((n) => h("li", {}, n)))));
+  }
   // ---------- Phase 1 views (overview, liabilities, analytics, audit) ----------
   function liabilityCards(L) {
     return h("div", { class: "grid" },

@@ -31,6 +31,8 @@ export const ADMIN_PERMISSIONS: Readonly<Record<string, readonly StaffRole[]>> =
   "GET /v1/admin/console/executive": OWNER_MANAGER,
   // Increment 5 — Owner-only staff management and customer erasure
   "GET /v1/admin/console/staff": OWNER,
+  // Owner-only financial model (Addendum 02 §5: never exposed beyond the owner)
+  "GET /v1/admin/console/finance": OWNER,
   "POST /v1/admin/console/staff": OWNER,
   "POST /v1/admin/console/staff/:id": OWNER,
   "GET /v1/admin/console/c360/:key/erasure": OWNER,

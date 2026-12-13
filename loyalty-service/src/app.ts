@@ -339,6 +339,7 @@ export interface AppDependencies {
   consoleReads?: import("./admin/consoleReads.js").ConsoleReadSource;
   customer360?: import("./admin/customer360.js").Customer360;
   executive?: import("./admin/executive.js").ExecutiveAnalytics;
+  finance?: import("./admin/finance.js").FinanceDeps;
   staffOps?: import("./admin/routes.js").AdminRouterOptions["staffOps"];
   staffOperationsEnabled?: boolean;
   /** Management Console static pages; registered only when supplied (STAFF_CONSOLE_ENABLED). */
@@ -733,6 +734,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     consoleReads: deps.consoleReads,
     customer360: deps.customer360,
     executive: deps.executive,
+    finance: deps.finance,
     staffOps: deps.staffOps,
     staffOperationsEnabled: deps.staffOperationsEnabled,
   });
