@@ -181,22 +181,65 @@ interface MetafieldsSetData {
  * `metafieldsSet` per call. A resolved promise means the write succeeded; any
  * failure throws (throttle → retryable, else hard) so the writer can retry.
  */
+const CUSTOMER_METAFIELD_DEFINITIONS = /* GraphQL */ `
+  query LoyaltyMetafieldDefinitions($namespace: String!) {
+    metafieldDefinitions(first: 50, ownerType: CUSTOMER, namespace: $namespace) {
+      nodes { key type { name } }
+    }
+  }
+`;
+interface MetafieldDefinitionsData {
+  metafieldDefinitions: { nodes: Array<{ key: string; type: { name: string } }> };
+}
+export interface MetafieldClientOptions {
+  /**
+   * Align numeric types with the store's metafield definitions. A store whose
+   * definition says `number_decimal` (production's `loyalty.points_balance` and
+   * `loyalty.lifetime_points`, created by the previous loyalty app) rejects a
+   * `number_integer` write with a userError, so the cache silently goes stale.
+   * When enabled, the client reads the namespace's definitions once and writes
+   * `number_integer` values as `number_decimal` where the definition requires it
+   * (an integer string is a valid decimal). Nothing else is changed. If the
+   * lookup fails, the write proceeds with the original types and the lookup is
+   * retried on the next write.
+   */
+  alignWithDefinitions?: boolean;
+}
+/**
+ * Concrete {@link CustomerMetafieldClient} backed by the Admin GraphQL API.
+ * Wired by the {@link MetafieldCacheWriter}, which supplies the non-fatal
+ * retry/preserve-last-known-good behaviour; this client just performs one
+ * `metafieldsSet` per call. A resolved promise means the write succeeded; any
+ * failure throws (throttle → retryable, else hard) so the writer can retry.
+ */
 export class ShopifyGraphqlMetafieldClient implements CustomerMetafieldClient {
   private readonly transport: ShopifyGraphqlTransport;
-
-  constructor(shopDomain: string, accessToken: string | (() => Promise<string>), fetchImpl?: FetchLike) {
+  private readonly align: boolean;
+  private definitionTypes: Map<string, string> | null = null;
+  constructor(shopDomain: string, accessToken: string | (() => Promise<string>), fetchImpl?: FetchLike, options: MetafieldClientOptions = {}) {
     this.transport = new ShopifyGraphqlTransport(shopDomain, accessToken, fetchImpl);
+    this.align = options.alignWithDefinitions === true;
   }
-
+  private async typesFor(namespace: string): Promise<Map<string, string> | null> {
+    if (this.definitionTypes) return this.definitionTypes;
+    try {
+      const data = await this.transport.request<MetafieldDefinitionsData>(CUSTOMER_METAFIELD_DEFINITIONS, { namespace });
+      this.definitionTypes = new Map(data.metafieldDefinitions.nodes.map((d) => [`${namespace}.${d.key}`, d.type.name]));
+      return this.definitionTypes;
+    } catch {
+      return null;
+    }
+  }
   async writeCustomerMetafields(input: MetafieldWriteInput): Promise<void> {
+    const namespaces = [...new Set(input.metafields.map((f) => f.namespace))];
+    const defs = this.align && namespaces.length === 1 ? await this.typesFor(namespaces[0]!) : null;
     const metafields = input.metafields.map((f) => ({
       ownerId: input.customerGid,
       namespace: f.namespace,
       key: f.key,
-      type: f.type,
+      type: f.type === "number_integer" && defs?.get(`${f.namespace}.${f.key}`) === "number_decimal" ? "number_decimal" : f.type,
       value: f.value,
     }));
-
     const data = await this.transport.request<MetafieldsSetData>(METAFIELDS_SET, { metafields });
     assertNoUserErrors("metafieldsSet", data.metafieldsSet.userErrors);
   }

@@ -685,7 +685,7 @@ async function main(): Promise<void> {
     // stays authoritative) and preserves last-known-good on failure (Req 15.6).
     await boss.createQueue(METAFIELD_CACHE_JOB);
     const metafieldWriter = new MetafieldCacheWriter(
-      new ShopifyGraphqlMetafieldClient(shopDomain, adminApiToken),
+      new ShopifyGraphqlMetafieldClient(shopDomain, adminApiToken, undefined, { alignWithDefinitions: true }),
       { recorder: metafieldFailures },
     );
     // Shared with the admin-triggered reconciliation operation (Req 10.7) so an
