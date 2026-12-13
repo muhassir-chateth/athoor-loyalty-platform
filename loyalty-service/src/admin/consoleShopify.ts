@@ -33,11 +33,13 @@ export interface ShopifyOrder {
 export interface ShopifyCustomerDetail extends ShopifyCustomerSummary { defaultAddress: ShopifyAddress | null; note: string | null; deliveryPrivilege: unknown | null; orders: ShopifyOrder[]; ordersTruncated: boolean; returnsAvailable: boolean }
 
 /** Verified-delivery model: fulfilment/dispatch is NEVER treated as delivery. */
-export type DeliveryState = "awaiting_fulfilment" | "partially_fulfilled" | "dispatched" | "in_transit" | "out_for_delivery" | "delivered_verified" | "exception" | "cancelled" | "returned" | "not_applicable";
+export type DeliveryState = "awaiting_fulfilment" | "partially_fulfilled" | "dispatched" | "in_transit" | "out_for_delivery" | "delivered_verified" | "exception" | "cancelled" | "return_in_progress" | "returned" | "not_applicable";
 
 export function deliveryStateOf(o: { cancelledAt: string | null; fulfillment: string | null; fulfillments: Array<{ displayStatus: string | null; deliveredAt: string | null; inTransitAt: string | null }>; returns?: Array<{ status: string }> | null }): DeliveryState {
   if (o.cancelledAt) return "cancelled";
-  if (o.returns && o.returns.some((r) => /CLOSED|OPEN|REQUESTED|IN_PROGRESS/i.test(r.status))) return "returned";
+  // Open/requested returns are in progress; only CLOSED returns are completed (DECLINED/CANCELED returns are ignored).
+  if (o.returns && o.returns.some((r) => /^(OPEN|REQUESTED|IN_PROGRESS)$/i.test(r.status))) return "return_in_progress";
+  if (o.returns && o.returns.some((r) => /^CLOSED$/i.test(r.status))) return "returned";
   const f = o.fulfillments;
   if (f.some((x) => x.deliveredAt || x.displayStatus === "DELIVERED")) return "delivered_verified";
   if (f.some((x) => /FAILURE|ATTEMPTED_DELIVERY|CANCELED/.test(x.displayStatus ?? ""))) return "exception";

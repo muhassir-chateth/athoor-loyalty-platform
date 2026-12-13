@@ -14,7 +14,9 @@ describe("verified delivery model", () => {
     expect(deliveryStateOf({ cancelledAt: null, fulfillment: "FULFILLED", fulfillments: [f({ deliveredAt: "2026-12-02T00:00:00Z" })] })).toBe("delivered_verified");
     expect(deliveryStateOf({ cancelledAt: null, fulfillment: "FULFILLED", fulfillments: [f({ displayStatus: "ATTEMPTED_DELIVERY" })] })).toBe("exception");
     expect(deliveryStateOf({ cancelledAt: "2026-12-01T00:00:00Z", fulfillment: "UNFULFILLED", fulfillments: [] })).toBe("cancelled");
-    expect(deliveryStateOf({ cancelledAt: null, fulfillment: "FULFILLED", fulfillments: [f({ deliveredAt: "x" })], returns: [{ status: "OPEN" }] })).toBe("returned");
+    expect(deliveryStateOf({ cancelledAt: null, fulfillment: "FULFILLED", fulfillments: [f({ deliveredAt: "x" })], returns: [{ status: "OPEN" }] })).toBe("return_in_progress");
+    expect(deliveryStateOf({ cancelledAt: null, fulfillment: "FULFILLED", fulfillments: [f({ deliveredAt: "x" })], returns: [{ status: "CLOSED" }] })).toBe("returned");
+    expect(deliveryStateOf({ cancelledAt: null, fulfillment: "FULFILLED", fulfillments: [f({ deliveredAt: "x" })], returns: [{ status: "DECLINED" }] })).toBe("delivered_verified");
     expect(deliveryStateOf({ cancelledAt: null, fulfillment: "UNFULFILLED", fulfillments: [] })).toBe("awaiting_fulfilment");
   });
 });

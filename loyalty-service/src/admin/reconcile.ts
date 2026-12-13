@@ -34,7 +34,7 @@ export function reconcileOrder(o: OrderFacts, ledger: LedgerFact[], now: Date = 
     if (o.cancelledAt && o.v4.credited > 0) flags.push("points_on_cancelled_order");
   }
   if (o.delivery === "exception") flags.push("delivery_exception");
-  if (o.delivery === "returned") flags.push("return_open");
+  if (o.delivery === "return_in_progress") flags.push("return_open");
   const scheme = o.v4 ? "v4" : earned > 0 ? "legacy" : "none";
   const status = o.v4 ? (o.v4.status === "pending" ? "pending_maturity" : o.v4.status) : earned > 0 ? (reversed >= earned ? "reversed" : reversed > 0 ? "partly_reversed" : "credited") : "no_points";
   return { earned, reversed, net: earned - reversed, scheme, status, flags: [...new Set(flags)] };
