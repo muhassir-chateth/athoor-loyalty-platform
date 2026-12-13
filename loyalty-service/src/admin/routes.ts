@@ -305,7 +305,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
     app.get("/console/c360", async (req, reply) => {
       const q = z.object({
         q: z.string().max(120).default(""), tier: z.enum(["bronze", "silver", "gold", "royal_vip"]).optional(), member: z.enum(["yes", "no"]).optional(),
-        delivery: z.string().regex(/^[a-z_]{3,30}$/).optional(), hasPoints: z.enum(["1"]).optional(), marketing: z.enum(["subscribed"]).optional(),
+        delivery: z.string().regex(/^[a-z_]{3,30}$/).optional(), hasPoints: z.enum(["1"]).optional(), marketing: z.enum(["subscribed"]).optional(), test: z.enum(["show"]).optional(),
         sort: z.enum(["joined", "name", "spend", "orders", "points", "last_purchase"]).default("joined"), dir: z.enum(["asc", "desc"]).default("desc"),
         page: z.coerce.number().int().min(1).max(10000).default(1), pageSize: z.coerce.number().int().min(10).max(100).default(25), fresh: z.enum(["1"]).optional(),
       }).safeParse(req.query);

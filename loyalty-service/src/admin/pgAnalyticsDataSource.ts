@@ -74,6 +74,8 @@ const SELECT_LEDGER_SQL = `SELECT customer_id, entry_type, points, created_at FR
 
 const SELECT_REDEMPTIONS_SQL = `SELECT customer_id, reward_id, created_at FROM ${ANALYTICS_REDEMPTIONS_MATVIEW}`;
 
+/** Stage C: loyalty ids classified synthetic (test_data_registry), excluded from operational analytics. */
+const SELECT_TEST_CUSTOMERS_SQL = "SELECT c.id::text AS id FROM customers c WHERE athoor_is_test_customer(c.id)";
 const SELECT_REFRESHED_AT_SQL = `SELECT refreshed_at FROM ${ANALYTICS_REFRESH_STATE_TABLE} LIMIT 1`;
 
 /* -------------------------------------------------------------------------- */
@@ -148,6 +150,9 @@ export class PgAnalyticsDataSource implements AnalyticsDataSource {
       this.db.query<RedemptionRow>(SELECT_REDEMPTIONS_SQL),
       this.db.query<RefreshStateRow>(SELECT_REFRESHED_AT_SQL),
     ]);
+    const testIds = new Set((await this.db.query<{ id: string }>(SELECT_TEST_CUSTOMERS_SQL).catch(() => ({ rows: [] as { id: string }[] }))).rows.map((r) => r.id));
+    const keep = <T extends { customer_id: string }>(rows: T[]) => (testIds.size ? rows.filter((r) => !testIds.has(String(r.customer_id))) : rows);
+    customersResult.rows = keep(customersResult.rows as any) as any; ledgerResult.rows = keep(ledgerResult.rows as any) as any; redemptionsResult.rows = keep(redemptionsResult.rows as any) as any;
 
     const customers: AnalyticsCustomerRecord[] = customersResult.rows.map((row) => ({
       customerId: row.customer_id,

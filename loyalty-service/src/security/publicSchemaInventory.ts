@@ -85,6 +85,14 @@ export const PUBLIC_SCHEMA_INVENTORY: readonly PublicRelation[] = [
     apiAccess: "none",
     note: "Durable idempotency keys for staff financial operations, reserved in the ledger transaction.",
   },
+  {
+    name: "test_data_registry",
+    kind: "table",
+    createdBy: "1789300000000_test-data-registry.ts",
+    data: "operational",
+    apiAccess: "none",
+    note: "Evidence-based classification of synthetic records excluded from operational figures; nothing is deleted.",
+  },
   // -- THE ATHOOR PRIVILEGE V4.0 ---------------------------------------------
   {
     name: "v4_orders",

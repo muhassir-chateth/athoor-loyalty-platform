@@ -607,6 +607,7 @@ const CONSOLE_MIGRATIONS: readonly string[] = [
   "1788000000000_staff-members.ts",
   "1789000000000_audit-staff-change.ts",
   "1789200000000_operation-keys-erasure-sync.ts",
+  "1789300000000_test-data-registry.ts",
 ];
 
 let portalFilenames: string[];

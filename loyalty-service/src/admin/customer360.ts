@@ -13,12 +13,17 @@ import type { DeliveryState, ShopifyCustomerDetail, ShopifyCustomerReader, Shopi
 import type { StaffRole } from "./staffAuth.js";
 
 export interface LoyaltyRow {
+  isTest?: boolean;
   id: string; shopifyId: string; email: string; tier: string; enrolledAt: string | null; referralCode: string | null; lifetimeSpendGBP: number;
   legacy: number; v4: number; pending: number; vouchersOutstanding: number; vouchersValueGBP: number; erasure: string | null;
 }
 
 export class PgCustomer360Source {
   constructor(private readonly db: Queryable) {}
+  /** Shopify ids classified synthetic in test_data_registry (Stage C). */
+  async testShopifyIds(): Promise<Set<string>> {
+    try { const r = await this.db.query<{ ref: string }>(`SELECT entity_ref ref FROM test_data_registry WHERE classification = 'synthetic' AND entity_type = 'shopify_customer'`); return new Set(r.rows.map((x) => x.ref)); } catch { return new Set(); }
+  }
   async allMembers(): Promise<LoyaltyRow[]> {
     const r = await this.db.query<Record<string, string>>(`
       SELECT c.id::text id, c.shopify_customer_id::text sid, c.email::text email, COALESCE(c.tier,'bronze') tier, c.enrolled_at, c.referral_code, c.lifetime_spend_gbp,
@@ -28,10 +33,10 @@ export class PgCustomer360Source {
         (SELECT COUNT(*) FROM redemptions r WHERE r.customer_id = c.id AND r.status = 'issued') vouchers,
         COALESCE((SELECT SUM(value_gbp) FROM redemptions r WHERE r.customer_id = c.id AND r.status = 'issued'),0) voucher_value,
         (SELECT e.status FROM customer_erasure_requests e WHERE e.customer_id = c.id ORDER BY e.requested_at DESC LIMIT 1) erasure
-      FROM customers c WHERE c.id IS NOT NULL`, [V4_RULE]);
+      , athoor_is_test_customer(c.id) is_test FROM customers c WHERE c.id IS NOT NULL`, [V4_RULE]);
     return r.rows.map((x) => ({ id: x.id!, shopifyId: x.sid!, email: x.email!, tier: x.tier!, enrolledAt: x.enrolled_at ? new Date(x.enrolled_at).toISOString() : null,
       referralCode: x.referral_code ?? null, lifetimeSpendGBP: Number(x.lifetime_spend_gbp ?? 0), legacy: Number(x.legacy), v4: Number(x.v4), pending: Number(x.pending),
-      vouchersOutstanding: Number(x.vouchers), vouchersValueGBP: Number(x.voucher_value), erasure: x.erasure ?? null }));
+      vouchersOutstanding: Number(x.vouchers), vouchersValueGBP: Number(x.voucher_value), erasure: x.erasure ?? null, isTest: String(x.is_test) === "true" || String(x.is_test) === "t" }));
   }
   async extras(customerId: string) {
     const q = <T extends Record<string, unknown>>(sql: string) => this.db.query<T>(sql, [customerId]).then((r) => r.rows);
@@ -68,22 +73,23 @@ export function tierProgress(tier: string, lifetimeSpendGBP: number) {
 }
 
 // ---------------------------------------------------------------- directory
-export interface DirectoryRow {
+export interface DirectoryRow { test?: boolean;
   shopifyId: string | null; loyaltyId: string | null; name: string | null; email: string | null; tier: string | null; circle: string | null; member: boolean;
   orders: number | null; lifetimeSpendGBP: number | null; availablePoints: number | null; legacyPoints: number | null; v4Points: number | null; pendingPoints: number | null;
   outstandingRewards: number | null; lastPurchaseAt: string | null; lastOrder: string | null; delivery: DeliveryState | null; joinedAt: string | null;
   marketing: string | null; status: "active" | "deleted_in_shopify" | "anonymised" | "shopify_only";
 }
-export interface DirectoryQuery { q: string; tier?: string; member?: "yes" | "no"; delivery?: string; hasPoints?: boolean; marketing?: "subscribed";
+export interface DirectoryQuery { test?: "show"; q: string; tier?: string; member?: "yes" | "no"; delivery?: string; hasPoints?: boolean; marketing?: "subscribed";
   sort: "joined" | "name" | "spend" | "orders" | "points" | "last_purchase"; dir: "asc" | "desc"; page: number; pageSize: number; fresh?: boolean }
 
 export class Customer360 {
   constructor(private readonly shopify: ShopifyCustomerReader | null, private readonly loyalty: PgCustomer360Source, private readonly reads: ConsoleReadSource) {}
 
   async directory(query: DirectoryQuery, role: StaffRole) {
-    const [members, shop] = await Promise.all([
+    const [members, shop, testSids] = await Promise.all([
       this.loyalty.allMembers(),
       this.shopify ? this.shopify.allCustomers(query.fresh).then((v) => ({ ok: true as const, v })).catch((e) => ({ ok: false as const, err: String(e?.message ?? e) })) : Promise.resolve({ ok: false as const, err: "Shopify connection not configured" }),
+      this.loyalty.testShopifyIds(),
     ]);
     const bySid = new Map(members.map((m) => [m.shopifyId, m]));
     const rows: DirectoryRow[] = [];
@@ -107,6 +113,9 @@ export class Customer360 {
       const hay = [r.name, r.email, s?.phone, r.shopifyId, r.loyaltyId, m?.referralCode].filter(Boolean).join(" ").toLowerCase();
       return hay.includes(q);
     });
+    // Stage C: classified synthetic records are hidden from operational views unless explicitly requested.
+    for (const r of list) r.test = Boolean((r.shopifyId && testSids.has(r.shopifyId)) || (r.shopifyId ? bySid.get(r.shopifyId)?.isTest : members.find((x) => x.id === r.loyaltyId)?.isTest));
+    if (query.test !== "show") list = list.filter((r) => !r.test);
     if (query.tier) list = list.filter((r) => r.tier === query.tier);
     if (query.member) list = list.filter((r) => r.member === (query.member === "yes"));
     if (query.delivery) list = list.filter((r) => r.delivery === query.delivery);

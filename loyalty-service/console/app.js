@@ -231,9 +231,18 @@
     const idxAt = (ev) => { const r = svg.getBoundingClientRect(); const px = ((ev.clientX - r.left) / r.width) * W; return Math.max(0, Math.min(n - 1, Math.round(((px - P.l) / (W - P.l - P.r)) * (n - 1)))); };
     const cursor = sv("line", { class: "cur", y1: P.t, y2: H - P.b, visibility: "hidden" });
     svg.append(cursor, hit);
-    hit.addEventListener("mousemove", (ev) => { const i = idxAt(ev), p = points[i]; cursor.setAttribute("x1", x(i)); cursor.setAttribute("x2", x(i)); cursor.setAttribute("visibility", "visible");
+    let cur = n - 1;
+    const showAt = (i) => { cur = i; const p = points[i]; cursor.setAttribute("x1", x(i)); cursor.setAttribute("x2", x(i)); cursor.setAttribute("visibility", "visible");
       tip.replaceChildren(h("b", {}, dshort(p.key)), h("div", {}, opts.label.split(" ")[0] + " ", opts.fmt(p.v)), p.p !== null && p.p !== undefined ? h("div", { class: "muted" }, (opts.pLabel || "Previous") + " ", opts.fmt(p.p)) : null, p.n !== undefined ? h("div", { class: "muted" }, p.n + " order" + (p.n === 1 ? "" : "s")) : null);
-      tip.hidden = false; const r = svg.getBoundingClientRect(); tip.style.left = Math.min(r.width - 150, Math.max(0, (x(i) / W) * r.width - 60)) + "px"; });
+      tip.hidden = false; const r = svg.getBoundingClientRect(); tip.style.left = Math.min(r.width - 150, Math.max(0, (x(i) / W) * r.width - 60)) + "px"; };
+    hit.addEventListener("mousemove", (ev) => showAt(idxAt(ev)));
+    // Keyboard and screen readers: focus the chart, move with ←/→ (Home/End), Enter opens the drill-down.
+    svg.setAttribute("tabindex", "0"); svg.setAttribute("aria-description", "Use the left and right arrow keys to read each period; press Enter to open its orders.");
+    svg.addEventListener("keydown", (ev) => { const k = ev.key; if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(k)) return; ev.preventDefault();
+      if (k === "Enter") { if (opts.onPick) opts.onPick(points[cur]); return; }
+      const i = k === "Home" ? 0 : k === "End" ? n - 1 : Math.max(0, Math.min(n - 1, cur + (k === "ArrowRight" ? 1 : -1))); showAt(i);
+      const p = points[i]; say(dshort(p.key) + ": " + opts.label + " " + opts.fmt(p.v) + (p.p !== null && p.p !== undefined ? ", " + (opts.pLabel || "previous") + " " + opts.fmt(p.p) : "")); });
+    svg.addEventListener("blur", () => { tip.hidden = true; cursor.setAttribute("visibility", "hidden"); });
     hit.addEventListener("mouseleave", () => { tip.hidden = true; cursor.setAttribute("visibility", "hidden"); });
     if (opts.onPick) hit.addEventListener("click", (ev) => opts.onPick(points[idxAt(ev)]));
     const legend = h("div", { class: "legend small muted" }, h("span", { class: "k line" }), " This period ", points.some((p) => p.p !== null && p.p !== undefined) ? [h("span", { class: "k prev" }), " " + (opts.pLabel || "Previous period")] : null);
@@ -443,9 +452,9 @@
 
   // ---------- Customer 360: directory ----------
   async function customersView(p) {
-    const st = { q: p.get("q") || "", tier: p.get("tier") || "", member: p.get("member") || "", delivery: p.get("delivery") || "", hasPoints: p.get("hasPoints") || "", sort: p.get("sort") || "joined", dir: p.get("dir") || "desc", page: Number(p.get("page") || 1) };
+    const st = { test: p.get("test") || "", q: p.get("q") || "", tier: p.get("tier") || "", member: p.get("member") || "", delivery: p.get("delivery") || "", hasPoints: p.get("hasPoints") || "", sort: p.get("sort") || "joined", dir: p.get("dir") || "desc", page: Number(p.get("page") || 1) };
     const go = (patch) => { const n = { ...st, ...patch }; const qs = new URLSearchParams(); for (const [k, v] of Object.entries(n)) if (v && !(k === "page" && v === 1)) qs.set(k, v); location.hash = "#/customers" + (qs.toString() ? "?" + qs : ""); };
-    const api_qs = new URLSearchParams({ q: st.q, sort: st.sort, dir: st.dir, page: String(st.page), pageSize: "25" }); for (const k of ["tier", "member", "delivery", "hasPoints"]) if (st[k]) api_qs.set(k, st[k]); if (p.get("fresh")) api_qs.set("fresh", "1");
+    const api_qs = new URLSearchParams({ q: st.q, sort: st.sort, dir: st.dir, page: String(st.page), pageSize: "25" }); for (const k of ["tier", "member", "delivery", "hasPoints", "test"]) if (st[k]) api_qs.set(k, st[k]); if (p.get("fresh")) api_qs.set("fresh", "1");
     const d = await api("/console/c360?" + api_qs);
     const input = h("input", { type: "search", value: st.q, placeholder: "Name, email, customer ID, order number or referral code", "aria-label": "Search customers", maxlength: 120 });
     const sel = (name, opts, label) => h("select", { "aria-label": label, onchange: (e) => go({ [name]: e.target.value, page: 1 }) }, opts.map(([v, t]) => h("option", { value: v, selected: st[name] === v }, t)));
@@ -459,10 +468,11 @@
         h("label", { class: "search" }, icon("search"), input),
         sel("tier", [["", "All tiers"], ["bronze", "Bronze"], ["silver", "Silver"], ["gold", "Gold"], ["royal_vip", "VIP Royal"]], "Filter by tier"),
         sel("member", [["", "Members & non-members"], ["yes", "Members"], ["no", "Not members"]], "Filter by membership"),
+        can("owner", "manager") ? sel("test", [["", "Operational records"], ["show", "Include test data"]], "Test data") : null,
         sel("delivery", [["", "Any delivery status"], ["awaiting_fulfilment", "Awaiting fulfilment"], ["dispatched", "Dispatched"], ["in_transit", "In transit"], ["delivered_verified", "Delivered · verified"], ["exception", "Exception"], ["returned", "Returned"]], "Filter by latest delivery"),
         sel("hasPoints", [["", "Any points"], ["1", "Has points"]], "Filter by points")),
       table([
-        { t: "Customer", sortKey: "name", v: (r) => h("div", { class: "who2" }, h("b", {}, r.name || r.email || "Unnamed"), h("span", {}, r.name && r.email && r.name.toLowerCase() !== r.email.toLowerCase() ? r.email : ""), r.status === "deleted_in_shopify" ? h("span", { class: "chip bad" }, "Deleted in Shopify") : r.status === "anonymised" ? h("span", { class: "chip ghost" }, "Anonymised") : null) },
+        { t: "Customer", sortKey: "name", v: (r) => h("div", { class: "who2" }, h("b", {}, r.name || r.email || "Unnamed"), h("span", {}, r.name && r.email && r.name.toLowerCase() !== r.email.toLowerCase() ? r.email : ""), r.test ? h("span", { class: "chip ghost", title: "Classified synthetic test record — excluded from operational figures" }, "Test data") : r.status === "deleted_in_shopify" ? h("span", { class: "chip bad" }, "Deleted in Shopify") : r.status === "anonymised" ? h("span", { class: "chip ghost" }, "Anonymised") : null) },
         { t: "Tier", v: (r) => tierChip(r.tier) },
         { t: "Orders", n: 1, sortKey: "orders", v: (r) => int(r.orders) },
         { t: "Lifetime spend", n: 1, sortKey: "spend", v: (r) => gbp(r.lifetimeSpendGBP) },

@@ -213,3 +213,4 @@ dialog.dlg::backdrop{background:rgba(27,25,22,.42);backdrop-filter:blur(2px)}
 .rowacts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.btn2.sm{min-height:32px;padding:0 10px;font-size:12px}
 @media(pointer:coarse),(max-width:900px){.btn2.sm{min-height:44px}}
 @media(max-width:640px){.dlg-actions{flex-direction:column-reverse;align-items:stretch}.dlg-actions .btn,.dlg-actions .btn2{width:100%;justify-content:center}.wrap.stackable td .rowacts{justify-content:flex-end}}
+svg.chart:focus-visible{outline:2px solid var(--gold);outline-offset:4px;border-radius:6px}

@@ -76,7 +76,7 @@ export class PgConsoleReadSource implements ConsoleReadSource {
     const r = await this.db.query<Record<string, string>>(`
       WITH live AS (
         SELECT customer_id, remaining_points, expires_at, rule_version
-          FROM point_lots WHERE remaining_points > 0 AND (expires_at IS NULL OR expires_at > now())
+          FROM point_lots WHERE remaining_points > 0 AND (expires_at IS NULL OR expires_at > now()) AND NOT athoor_is_test_customer(customer_id)
       ), legacy_c AS (
         SELECT customer_id, SUM(remaining_points) p FROM live WHERE rule_version IS DISTINCT FROM $1 GROUP BY customer_id
       )
@@ -87,12 +87,12 @@ export class PgConsoleReadSource implements ConsoleReadSource {
         (SELECT COALESCE(SUM(remaining_points),0) FROM live WHERE rule_version IS DISTINCT FROM $1 AND expires_at <= now() + interval '30 days') legacy_expiring,
         (SELECT COALESCE(SUM(remaining_points),0) FROM live WHERE rule_version = $1) v4_points,
         (SELECT COUNT(DISTINCT customer_id) FROM live WHERE rule_version = $1) v4_customers,
-        (SELECT COALESCE(SUM(GREATEST(target_points - credited_points, 0)),0) FROM v4_orders WHERE status = 'pending') v4_pending_points,
-        (SELECT COUNT(*) FROM v4_orders WHERE status = 'pending') v4_pending_orders,
-        (SELECT COUNT(*) FROM redemptions WHERE status = 'issued' AND reward_id NOT LIKE 'v4\\_%') vl_count,
-        (SELECT COALESCE(SUM(value_gbp),0) FROM redemptions WHERE status = 'issued' AND reward_id NOT LIKE 'v4\\_%') vl_value,
-        (SELECT COUNT(*) FROM redemptions WHERE status = 'issued' AND reward_id LIKE 'v4\\_%') vv_count,
-        (SELECT COALESCE(SUM(value_gbp),0) FROM redemptions WHERE status = 'issued' AND reward_id LIKE 'v4\\_%') vv_value
+        (SELECT COALESCE(SUM(GREATEST(target_points - credited_points, 0)),0) FROM v4_orders WHERE status = 'pending' AND NOT athoor_is_test_customer(customer_id)) v4_pending_points,
+        (SELECT COUNT(*) FROM v4_orders WHERE status = 'pending' AND NOT athoor_is_test_customer(customer_id)) v4_pending_orders,
+        (SELECT COUNT(*) FROM redemptions WHERE status = 'issued' AND NOT athoor_is_test_customer(customer_id) AND reward_id NOT LIKE 'v4\\_%') vl_count,
+        (SELECT COALESCE(SUM(value_gbp),0) FROM redemptions WHERE status = 'issued' AND NOT athoor_is_test_customer(customer_id) AND reward_id NOT LIKE 'v4\\_%') vl_value,
+        (SELECT COUNT(*) FROM redemptions WHERE status = 'issued' AND NOT athoor_is_test_customer(customer_id) AND reward_id LIKE 'v4\\_%') vv_count,
+        (SELECT COALESCE(SUM(value_gbp),0) FROM redemptions WHERE status = 'issued' AND NOT athoor_is_test_customer(customer_id) AND reward_id LIKE 'v4\\_%') vv_value
     `, [V4_RULE]);
     const x = r.rows[0] ?? {};
     const lp = num(x.legacy_points), vp = num(x.v4_points), pp = num(x.v4_pending_points);
@@ -121,8 +121,8 @@ export class PgConsoleReadSource implements ConsoleReadSource {
 
   async overview(): Promise<ConsoleOverview> {
     const [m, t, liabilities, recentAudit] = await Promise.all([
-      this.db.query<{ total: string; recent: string }>(`SELECT COUNT(*) total, COUNT(*) FILTER (WHERE COALESCE(enrolled_at, created_at) > now() - interval '30 days') recent FROM customers`),
-      this.db.query<{ tier: string; n: string }>(`SELECT COALESCE(tier,'bronze') tier, COUNT(*) n FROM customers GROUP BY 1 ORDER BY 2 DESC`),
+      this.db.query<{ total: string; recent: string }>(`SELECT COUNT(*) total, COUNT(*) FILTER (WHERE COALESCE(enrolled_at, created_at) > now() - interval '30 days') recent FROM customers WHERE NOT athoor_is_test_customer(id)`),
+      this.db.query<{ tier: string; n: string }>(`SELECT COALESCE(tier,'bronze') tier, COUNT(*) n FROM customers WHERE NOT athoor_is_test_customer(id) GROUP BY 1 ORDER BY 2 DESC`),
       this.liabilities(),
       this.audit({ limit: 8 }),
     ]);

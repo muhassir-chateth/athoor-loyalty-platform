@@ -195,9 +195,9 @@ export function computeCommerce(orders: ExecOrder[], customers: ExecCustomer[], 
 
 /** Ledger aggregates for a London-date range (membership activity). Ledger history is complete. */
 const LEDGER_BY_DAY = `SELECT to_char(created_at AT TIME ZONE 'Europe/London', 'YYYY-MM-DD') k, entry_type t, SUM(points)::text pts FROM ledger_entries
-  WHERE (created_at AT TIME ZONE 'Europe/London')::date BETWEEN $1::date AND $2::date GROUP BY 1, 2`;
+  WHERE (created_at AT TIME ZONE 'Europe/London')::date BETWEEN $1::date AND $2::date AND NOT athoor_is_test_customer(customer_id) GROUP BY 1, 2`;
 const LEDGER_BY_MONTH = `SELECT to_char(created_at AT TIME ZONE 'Europe/London', 'YYYY-MM') k, entry_type t, SUM(points)::text pts FROM ledger_entries
-  WHERE (created_at AT TIME ZONE 'Europe/London')::date BETWEEN $1::date AND $2::date GROUP BY 1, 2`;
+  WHERE (created_at AT TIME ZONE 'Europe/London')::date BETWEEN $1::date AND $2::date AND NOT athoor_is_test_customer(customer_id) GROUP BY 1, 2`;
 const LIABILITY_HISTORY = `
 WITH m AS (SELECT (date_trunc('month', (now() AT TIME ZONE 'Europe/London')) - make_interval(months => g))::date mstart FROM generate_series(0, $1::int - 1) g),
 me AS (SELECT to_char(mstart,'YYYY-MM') AS month, LEAST((((mstart + interval '1 month') AT TIME ZONE 'Europe/London')), now()) as_of FROM m),
@@ -207,23 +207,24 @@ e AS (SELECT e.created_at, e.points, CASE
    WHEN e.entry_type = 'clawback' THEN CASE WHEN vo.shopify_order_id IS NOT NULL THEN 'v4' ELSE 'legacy' END
    ELSE 'legacy' END scheme
  FROM ledger_entries e LEFT JOIN point_lots l ON l.ledger_entry_id = e.id LEFT JOIN redemptions rd ON rd.id = e.redemption_id
- LEFT JOIN v4_orders vo ON vo.shopify_order_id::text = e.order_reference::text)
+ LEFT JOIN v4_orders vo ON vo.shopify_order_id::text = e.order_reference::text
+ WHERE NOT athoor_is_test_customer(e.customer_id))
 SELECT me.month, me.as_of::text as_of,
  (SELECT COALESCE(SUM(points),0) FROM e WHERE scheme='legacy' AND created_at < me.as_of)::text legacy,
  (SELECT COALESCE(SUM(points),0) FROM e WHERE scheme='v4' AND created_at < me.as_of)::text v4,
- (SELECT COALESCE(SUM(remaining_points),0) FROM point_lots WHERE rule_version IS DISTINCT FROM $2 AND expires_at IS NOT NULL AND expires_at < me.as_of)::text expired_unconsumed,
- (SELECT COALESCE(SUM(value_gbp),0) FROM redemptions WHERE created_at < me.as_of AND (created_at AT TIME ZONE 'Europe/London') >= (me.month || '-01')::date)::text vouchers_issued_gbp,
- (SELECT COALESCE(SUM(target_points),0) FROM v4_orders WHERE paid_at < me.as_of AND (matures_at IS NULL OR matures_at >= me.as_of))::text pending_points,
+ (SELECT COALESCE(SUM(remaining_points),0) FROM point_lots WHERE rule_version IS DISTINCT FROM $2 AND expires_at IS NOT NULL AND expires_at < me.as_of AND NOT athoor_is_test_customer(customer_id))::text expired_unconsumed,
+ (SELECT COALESCE(SUM(value_gbp),0) FROM redemptions WHERE NOT athoor_is_test_customer(customer_id) AND created_at < me.as_of AND (created_at AT TIME ZONE 'Europe/London') >= (me.month || '-01')::date)::text vouchers_issued_gbp,
+ (SELECT COALESCE(SUM(target_points),0) FROM v4_orders WHERE NOT athoor_is_test_customer(customer_id) AND paid_at < me.as_of AND (matures_at IS NULL OR matures_at >= me.as_of))::text pending_points,
  (SELECT COUNT(*) FROM ledger_entries WHERE entry_type='expire')::text expire_entries
 FROM me ORDER BY me.month`;
 const LIVE_POINTS = `SELECT COALESCE(SUM(remaining_points) FILTER (WHERE rule_version IS DISTINCT FROM $1),0)::text legacy, COALESCE(SUM(remaining_points) FILTER (WHERE rule_version = $1),0)::text v4
- FROM point_lots WHERE remaining_points > 0 AND (expires_at IS NULL OR expires_at > now())`;
+ FROM point_lots WHERE remaining_points > 0 AND (expires_at IS NULL OR expires_at > now()) AND NOT athoor_is_test_customer(customer_id)`;
 export class PgExecutiveSource {
   constructor(private readonly db: Queryable) {}
   async membership(r: DayRange, unit: "day" | "month"): Promise<MembershipPeriod> {
     const [led, mem] = await Promise.all([
       this.db.query<{ k: string; t: string; pts: string }>(unit === "day" ? LEDGER_BY_DAY : LEDGER_BY_MONTH, [r.from, r.to]),
-      this.db.query<{ n: string }>(`SELECT COUNT(*)::text n FROM customers WHERE (enrolled_at AT TIME ZONE 'Europe/London')::date BETWEEN $1::date AND $2::date`, [r.from, r.to]),
+      this.db.query<{ n: string }>(`SELECT COUNT(*)::text n FROM customers WHERE (enrolled_at AT TIME ZONE 'Europe/London')::date BETWEEN $1::date AND $2::date AND NOT athoor_is_test_customer(id)`, [r.from, r.to]),
     ]);
     const out: MembershipPeriod = { earned: 0, redeemed: 0, expired: 0, reversed: 0, newMembers: Number(mem.rows[0]?.n ?? 0), series: {} };
     for (const row of led.rows) {
@@ -247,8 +248,13 @@ export class PgExecutiveSource {
     const last = pts[pts.length - 1];
     return { points: pts, expiryInLedger, reconciliation: { ledgerLegacy: last?.legacyPoints ?? 0, liveLegacy: Number(live.rows[0]?.legacy ?? 0), ledgerV4: last?.v4Points ?? 0, liveV4: Number(live.rows[0]?.v4 ?? 0) } };
   }
+  /** Shopify customer ids classified synthetic in test_data_registry (excluded from commercial figures). */
+  async testShopifyCustomers(): Promise<Set<string>> {
+    const r = await this.db.query<{ ref: string }>(`SELECT entity_ref ref FROM test_data_registry WHERE classification = 'synthetic' AND entity_type = 'shopify_customer'`);
+    return new Set(r.rows.map((x) => x.ref));
+  }
   async tiers(): Promise<Array<{ tier: string; count: number }>> {
-    const r = await this.db.query<{ tier: string; n: string }>(`SELECT COALESCE(tier,'bronze') tier, COUNT(*)::text n FROM customers WHERE enrolled_at IS NOT NULL GROUP BY 1 ORDER BY 1`);
+    const r = await this.db.query<{ tier: string; n: string }>(`SELECT COALESCE(tier,'bronze') tier, COUNT(*)::text n FROM customers WHERE enrolled_at IS NOT NULL AND NOT athoor_is_test_customer(id) GROUP BY 1 ORDER BY 1`);
     return r.rows.map((x) => ({ tier: x.tier, count: Number(x.n) }));
   }
 }
@@ -262,6 +268,9 @@ export class ExecutiveAnalytics {
       try { [orders, customers] = await Promise.all([this.shopify.allOrders(q.fresh), this.shopify.allCustomers(q.fresh).then((cs) => cs.map((c) => ({ shopifyId: c.shopifyId, createdAt: c.createdAt, numberOfOrders: c.numberOfOrders })))]); }
       catch (e) { shopErr = (e as Error).message.slice(0, 160); }
     } else shopErr = "Shopify Admin token not configured";
+    const testIds = await this.pg.testShopifyCustomers().catch(() => new Set<string>());
+    if (orders) orders = orders.map((o) => (o.customerId && testIds.has(o.customerId) ? { ...o, synthetic: true } : o));
+    if (customers) customers = customers.filter((c) => !testIds.has(c.shopifyId));
     const earliest = [...(orders ?? []).map((o) => londonDay(o.createdAt)), ...(customers ?? []).map((c) => londonDay(c.createdAt))].sort()[0];
     const { range, previous } = resolveRange(q.preset, now, q.preset === "custom" ? { from: q.from!, to: q.to! } : undefined, earliest);
     const unit = buckets(range).unit;
