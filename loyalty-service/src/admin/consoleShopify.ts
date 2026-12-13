@@ -100,7 +100,6 @@ const ORDER_FIELDS = (withReturns: boolean) => `id name createdAt processedAt ca
   refunds(first: 10) { createdAt note totalRefundedSet { shopMoney { amount } } }
   ${withReturns ? "returns(first: 5) { nodes { status name } }" : ""}`;
 
-function isAccessDenied(e: unknown): boolean { return /ACCESS_DENIED|access denied|Required access/i.test(String((e as Error)?.message ?? e)); }
 
 export class ShopifyCustomerReader {
   private cache = new Map<string, { at: number; value: unknown }>();
@@ -150,7 +149,12 @@ export class ShopifyCustomerReader {
       let withReturns = this.returnsAvailable !== false;
       let r: any;
       try { r = await run(withReturns); }
-      catch (e) { if (!withReturns || !isAccessDenied(e)) throw e; this.returnsAvailable = false; withReturns = false; r = await run(false); }
+      catch (e) {
+        // The transport reports GraphQL errors generically, so any failure WITH returns is retried WITHOUT
+        // them; if that succeeds, `read_returns` is missing and returns are shown as unavailable.
+        if (!withReturns) throw e;
+        r = await run(false); withReturns = false; this.returnsAvailable = false;
+      }
       if (withReturns) this.returnsAvailable = true;
       const n = r.customer;
       if (!n) return null;
