@@ -222,6 +222,7 @@
     const ticks = []; for (let v = min; v <= top + step / 1e6; v += max === min ? 1 : step) ticks.push(v); const grid = ticks.map((v) => [sv("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), class: "gl" }), sv("text", { x: P.l - 8, y: y(v) + 4, class: "ax", "text-anchor": "end" }, opts.axis(v, step))]);
     const every = Math.max(1, Math.ceil(n / (narrow ? 4 : 7)));
     const tip = h("div", { class: "tip", hidden: true });
+    const tipSet = (...k) => tip.replaceChildren(...k.filter((x) => x != null && x !== false)); // replaceChildren would render null as text
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": opts.label },
       grid, points.map((p, i) => (i % every === 0 || i === n - 1 ? sv("text", { x: x(i), y: H - 8, class: "ax", "text-anchor": "middle" }, dshort(p.key)) : null)),
       points.some((p) => p.p !== null && p.p !== undefined) ? sv("path", { d: path("p"), class: "prev" }) : null,
@@ -233,7 +234,7 @@
     svg.append(cursor, hit);
     let cur = n - 1;
     const showAt = (i) => { cur = i; const p = points[i]; cursor.setAttribute("x1", x(i)); cursor.setAttribute("x2", x(i)); cursor.setAttribute("visibility", "visible");
-      tip.replaceChildren(h("b", {}, dshort(p.key)), h("div", {}, opts.label.split(" ")[0] + " ", opts.fmt(p.v)), p.p !== null && p.p !== undefined ? h("div", { class: "muted" }, (opts.pLabel || "Previous") + " ", opts.fmt(p.p)) : null, p.n !== undefined ? h("div", { class: "muted" }, p.n + " order" + (p.n === 1 ? "" : "s")) : null);
+      tipSet(h("b", {}, dshort(p.key)), h("div", {}, opts.label.split(" ")[0] + " ", opts.fmt(p.v)), p.p !== null && p.p !== undefined ? h("div", { class: "muted" }, (opts.pLabel || "Previous") + " ", opts.fmt(p.p)) : null, p.n !== undefined ? h("div", { class: "muted" }, p.n + " order" + (p.n === 1 ? "" : "s")) : null);
       tip.hidden = false; const r = svg.getBoundingClientRect(); tip.style.left = Math.min(r.width - 150, Math.max(0, (x(i) / W) * r.width - 60)) + "px"; };
     hit.addEventListener("mousemove", (ev) => showAt(idxAt(ev)));
     // Keyboard and screen readers: focus the chart, move with ←/→ (Home/End), Enter opens the drill-down.
