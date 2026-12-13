@@ -15,7 +15,7 @@ import type { ShopifyCustomerReader } from "./consoleShopify.js";
 import { runCustomerRedaction, type RedactionTransactor } from "../privacy/redaction.js";
 
 export const STAFF_ROLES: readonly StaffRole[] = ["owner", "manager", "support"];
-export interface StaffRow { id: string; authUserId: string; email: string; displayName: string; role: StaffRole; active: boolean; createdAt: string; updatedAt: string; createdBy: string; mfa: boolean | null; lastSignInAt: string | null }
+export interface StaffRow { id: string; authUserId: string; email: string; displayName: string; role: StaffRole; active: boolean; createdAt: string; updatedAt: string; createdBy: string; mfa: boolean | null; lastSignInAt: string | null; isTest?: boolean }
 export class StaffAdminError extends Error { constructor(readonly code: string, message: string, readonly status = 409) { super(message); } }
 
 /** Pure guard: no self-demotion/deactivation, and never leave the suite without an active Owner. */
@@ -32,10 +32,11 @@ export function guardStaffChange(all: StaffRow[], actorStaffId: string | null, t
 
 const LIST_WITH_AUTH = `SELECT s.id::text, s.auth_user_id::text, s.email::text, s.display_name, s.role, s.active, s.created_at, s.updated_at, s.created_by,
   EXISTS (SELECT 1 FROM auth.mfa_factors f WHERE f.user_id = s.auth_user_id AND f.factor_type = 'totp' AND f.status = 'verified') mfa,
-  (SELECT u.last_sign_in_at FROM auth.users u WHERE u.id = s.auth_user_id) last_sign_in_at
+  (SELECT u.last_sign_in_at FROM auth.users u WHERE u.id = s.auth_user_id) last_sign_in_at,
+  EXISTS (SELECT 1 FROM test_data_registry r WHERE r.entity_type = 'staff_member' AND r.entity_ref = s.id::text AND r.classification = 'synthetic') is_test
   FROM staff_members s ORDER BY s.active DESC, s.role, s.display_name`;
 const LIST_PLAIN = `SELECT s.id::text, s.auth_user_id::text, s.email::text, s.display_name, s.role, s.active, s.created_at, s.updated_at, s.created_by,
-  NULL::boolean mfa, NULL::timestamptz last_sign_in_at FROM staff_members s ORDER BY s.active DESC, s.role, s.display_name`;
+  NULL::boolean mfa, NULL::timestamptz last_sign_in_at, false is_test FROM staff_members s ORDER BY s.active DESC, s.role, s.display_name`;
 
 export interface ActorRef { adminUserId: string; staffId: string | null }
 export class PgStaffAdmin {
@@ -43,7 +44,7 @@ export class PgStaffAdmin {
   async list(): Promise<StaffRow[]> {
     let r; try { r = await this.db.query<Record<string, any>>(LIST_WITH_AUTH); } catch { r = await this.db.query<Record<string, any>>(LIST_PLAIN); }
     return r.rows.map((x) => ({ id: x.id, authUserId: x.auth_user_id, email: x.email, displayName: x.display_name, role: x.role, active: x.active,
-      createdAt: new Date(x.created_at).toISOString(), updatedAt: new Date(x.updated_at).toISOString(), createdBy: x.created_by, mfa: x.mfa, lastSignInAt: x.last_sign_in_at ? new Date(x.last_sign_in_at).toISOString() : null }));
+      createdAt: new Date(x.created_at).toISOString(), updatedAt: new Date(x.updated_at).toISOString(), createdBy: x.created_by, isTest: x.is_test === true, mfa: x.mfa, lastSignInAt: x.last_sign_in_at ? new Date(x.last_sign_in_at).toISOString() : null }));
   }
   async update(targetId: string, change: { active?: boolean; role?: StaffRole }, actor: ActorRef): Promise<StaffRow> {
     const before = guardStaffChange(await this.list(), actor.staffId, targetId, change);
@@ -115,6 +116,9 @@ export class CustomerErasure {
   async execute(key: string, confirmText: string, actorId: string) {
     if (confirmText !== `ERASE ${key}`) throw new StaffAdminError("not_confirmed", `Type ERASE ${key} to confirm.`, 400);
     const p = await this.preview(key); const out: Record<string, unknown> = { key };
+    // Idempotent: while Shopify is processing an erasure for this customer, return that request (never ask twice).
+    if (p.shopifyId) { const open = await this.db.query<{ id: string }>(`SELECT id::text FROM customer_erasure_requests WHERE shopify_customer_id = $1::bigint AND status = 'pending_shopify' ORDER BY requested_at DESC LIMIT 1`, [p.shopifyId]);
+      if (open.rows[0]) return { ...out, requestId: open.rows[0].id, status: "pending_shopify", message: "An erasure request for this customer is already pending at Shopify." }; }
     const req = await this.db.query<{ id: string }>(`INSERT INTO customer_erasure_requests (customer_id, source, status, shopify_customer_id, requested_by, detail) VALUES ($1::uuid, 'operator', 'received', $2::bigint, $3, $4::jsonb) RETURNING id::text`,
       [p.loyaltyId, p.shopifyId, actorId, JSON.stringify({ method: p.shopify?.method ?? "loyalty_only" })]);
     const requestId = req.rows[0]!.id; out.requestId = requestId;

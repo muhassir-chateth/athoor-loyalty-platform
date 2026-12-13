@@ -3,6 +3,7 @@ import {
   handleComplianceJob,
   isComplianceTopic,
   QUEUE_SHOPIFY_REDACTION_SQL,
+  ALREADY_REDACTED_SQL,
   shopifyCustomerIdFrom,
 } from "./complianceWebhooks.js";
 import { dispatchWebhookJob } from "../worker.js";
@@ -24,6 +25,7 @@ function fakeDb(opts: { known?: boolean; alreadyOpen?: boolean } = {}) {
       }
       // Stage A: erasure-request status bookkeeping (Shopify id link, Suite-initiated completion).
       if (sql.startsWith("UPDATE customer_erasure_requests")) return { rows: [], rowCount: 0 } as never;
+      if (sql.startsWith("SELECT COUNT(*)::text n FROM customers c")) return { rows: [{ n: "0" }], rowCount: 1 } as never;
       throw new Error("unexpected SQL: " + sql);
     },
   };
@@ -68,7 +70,8 @@ describe("Shopify privacy webhooks", () => {
     const out = await handleComplianceJob(redact(), { db, log });
     expect(out).toEqual({ topic: "customers/redact", status: "queued", customerId: LOCAL_ID });
     expect(calls[0]!.values).toEqual(["9037455327431"]);
-    expect(calls[1]).toEqual({ sql: QUEUE_SHOPIFY_REDACTION_SQL, values: [LOCAL_ID] });
+    expect(calls[1]!.sql).toBe(ALREADY_REDACTED_SQL); // never re-queue an already redacted customer
+    expect(calls[2]).toEqual({ sql: QUEUE_SHOPIFY_REDACTION_SQL, values: [LOCAL_ID] });
     expect(JSON.stringify(lines)).not.toMatch(/private@example\.com|\+447700900123/);
   });
 

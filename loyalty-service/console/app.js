@@ -422,7 +422,7 @@
         fields: [{ name: "email", label: "Email", type: "email" }, { name: "displayName", label: "Name" }, { name: "role", label: "Role", type: "select", value: "support", options: [["support", "Support"], ["manager", "Manager"], ["owner", "Owner"]] }], confirm: "Add staff member",
         submit: async (fd, k) => { await apiPost("/console/staff", fd, k); route(); } }) }, icon("staff"), "Add staff")),
       h("p", { class: "ctx muted small" }, "Owner-only. Roles: Owner (everything), Manager (operations, analytics, no staff or erasure), Support (customer service; personal data masked)."),
-      table([{ t: "Name", v: (s) => h("div", { class: "who2" }, h("b", {}, s.displayName), h("span", {}, s.email)) }, { t: "Role", v: role },
+      table([{ t: "Name", v: (s) => h("div", { class: "who2" }, h("b", {}, s.displayName), h("span", {}, s.email), s.isTest ? h("span", { class: "chip ghost", title: "Temporary QA account (classified test data)" }, "Test account") : null) }, { t: "Role", v: role },
         { t: "Two-step", v: (s) => (s.mfa === null ? h("span", { class: "unavail" }, "Unknown") : s.mfa ? h("span", { class: "chip ok" }, "Enrolled") : h("span", { class: "chip warn" }, "Not enrolled")) },
         { t: "Status", v: (s) => h("span", { class: "chip " + (s.active ? "ok" : "ghost") }, s.active ? "Active" : "Inactive") }, { t: "Last sign-in", sm: 1, v: (s) => date(s.lastSignInAt) }, { t: "Actions", v: acts }], d.staff, null, { empty: "No staff yet." }));
   }

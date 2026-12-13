@@ -48,7 +48,7 @@ export interface ComplianceDeps {
 }
 
 export type ComplianceOutcome =
-  | { topic: typeof CUSTOMERS_REDACT_TOPIC; status: "queued" | "already_queued" | "redacted"; customerId: string }
+  | { topic: typeof CUSTOMERS_REDACT_TOPIC; status: "queued" | "already_queued" | "redacted" | "already_redacted"; customerId: string }
   | { topic: typeof CUSTOMERS_REDACT_TOPIC | typeof CUSTOMERS_DATA_REQUEST_TOPIC; status: "unknown_customer" }
   | { topic: typeof CUSTOMERS_DATA_REQUEST_TOPIC; status: "logged"; customerId: string }
   | { topic: typeof SHOP_REDACT_TOPIC; status: "logged" }
@@ -71,6 +71,7 @@ function dataRequestIdFrom(payload: unknown): string | null {
 const FIND_CUSTOMER_SQL = "SELECT id FROM customers WHERE shopify_customer_id = $1::bigint";
 
 // Insert only when no open Shopify-sourced request exists for this customer.
+export const ALREADY_REDACTED_SQL = `SELECT COUNT(*)::text n FROM customers c WHERE c.id = $1::uuid AND c.email IS NULL AND EXISTS (SELECT 1 FROM customer_erasure_requests r WHERE r.customer_id = c.id AND r.status = 'completed' AND r.source = 'shopify_redaction')`;
 export const QUEUE_SHOPIFY_REDACTION_SQL = `
   INSERT INTO customer_erasure_requests (customer_id, source)
   SELECT $1::uuid, 'shopify_redaction'
@@ -109,6 +110,13 @@ export async function handleComplianceJob(
         // We never stored this customer, so there is nothing to redact.
         deps.log.warn({ ...base, shopifyCustomerId: sid }, "customers/redact for a customer the loyalty service does not hold");
         return { topic: job.topic, status: "unknown_customer" };
+      }
+      // Already redacted (completed Shopify redaction and no email held): complete any Suite request, add no new row.
+      const done = await deps.db.query<{ n: string }>(ALREADY_REDACTED_SQL, [customerId]);
+      if (Number(done.rows[0]?.n ?? 0) > 0) {
+        await deps.db.query(`UPDATE customer_erasure_requests SET status = 'completed', completed_at = now(), updated_at = now() WHERE customer_id = $1::uuid AND status IN ('received', 'in_progress', 'pending_shopify')`, [customerId]);
+        deps.log.warn({ ...base, customerId }, "customers/redact for a customer already redacted; nothing changed");
+        return { topic: job.topic, status: "already_redacted", customerId };
       }
       const res = await deps.db.query<{ id: string }>(QUEUE_SHOPIFY_REDACTION_SQL, [customerId]);
       const queued = (res.rowCount ?? 0) > 0;

@@ -60,7 +60,8 @@ d("Stage A on Postgres", () => {
     const job = { webhookId: k("wh1"), topic: "customers/redact", payload: { customer: { id: Number(sid) } } } as any;
     expect((await handleComplianceJob(job, deps))?.status).toBe("redacted");
     expect((await pool.query("SELECT email FROM customers WHERE id = $1", [customerId])).rows[0].email).toBeNull();
-    expect((await handleComplianceJob(job, deps))?.status).toBe("redacted"); // retry/replay changes nothing
+    expect((await handleComplianceJob(job, deps))?.status).toBe("already_redacted"); // retry/replay: no new request row
+    expect(Number((await pool.query("SELECT COUNT(*) FROM customer_erasure_requests WHERE customer_id = $1", [customerId])).rows[0].count)).toBe(1);
     expect((await pool.query("SELECT status FROM customer_erasure_requests WHERE customer_id = $1", [customerId])).rows.every((r) => r.status === "completed")).toBe(true);
     await pool.query("UPDATE customers SET email = 'recreated@example.test' WHERE id = $1", [customerId]); // e.g. a later sync
     expect((await pool.query("SELECT email FROM customers WHERE id = $1", [customerId])).rows[0].email).toBeNull();
