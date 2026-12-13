@@ -243,6 +243,9 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
         if (ctx.via === "staff") return reply.code(428).send({ error: "idempotency_key_required", message: "An Idempotency-Key header is required for this action." });
         return; // break-glass scripts keep their existing contract
       }
+      // Financial routes: the ledger transaction (staff_operation_keys) is the single authority for replay,
+      // key-reuse and duplicates across every instance, so no response-level replay is layered on top.
+      if (route === "/v1/admin/adjustments" || route === "/v1/admin/credits") return;
       const fp = fpOf(req.body, req.params); const confirmDup = Boolean((req.body as any)?.confirmDuplicate);
       try {
         const g = await ops.guard.begin(ctx.staffId ?? ctx.adminUserId, key, fp ? `${ctx.staffId ?? ctx.adminUserId}:${fp}` : null, confirmDup);
