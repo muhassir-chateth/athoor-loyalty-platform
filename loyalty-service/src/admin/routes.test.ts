@@ -31,7 +31,9 @@ function build(service?: InMemoryAdminAdjustmentService) {
   });
 }
 
-const AUTH = { authorization: "Bearer admin-tok" };
+let keySeq = 0;
+// Financial routes require an Idempotency-Key from every caller (Stage A); each access gets a fresh key.
+const AUTH = { authorization: "Bearer admin-tok", get "idempotency-key"() { keySeq += 1; return "routes-test-key-" + keySeq; } };
 
 describe("POST /v1/admin/adjustments — auth gate (Req 10.1)", () => {
   it("denies without a token and changes nothing", async () => {

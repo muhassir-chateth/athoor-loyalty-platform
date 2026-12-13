@@ -421,6 +421,8 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
     if (!parsed.success) {
       return sendValidationError(reply, parsed.error);
     }
+    // Every caller, including break-glass emergency access, needs a durable idempotency key for money/points.
+    if (!staffOperationOf(req)) return reply.code(428).send({ error: "idempotency_key_required", message: "An Idempotency-Key header (8–128 characters) is required for financial operations." });
     try {
       const result = await service.adjust(
         {
@@ -450,6 +452,8 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
     if (!parsed.success) {
       return sendValidationError(reply, parsed.error);
     }
+    // Every caller, including break-glass emergency access, needs a durable idempotency key for money/points.
+    if (!staffOperationOf(req)) return reply.code(428).send({ error: "idempotency_key_required", message: "An Idempotency-Key header (8–128 characters) is required for financial operations." });
     try {
       const result = await service.credit(
         {

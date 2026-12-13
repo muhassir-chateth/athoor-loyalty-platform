@@ -213,3 +213,6 @@ Sign-off: _______________________________________________________
 ```
 
 **Recommended decision rule:** GO to production only when items 1–8, 11–12, 15–17, 19 pass live, the §0 limitations are either resolved or explicitly accepted by the product owner, secrets are provisioned, backups/PITR are verified, and a rollback (schema + data) has been rehearsed on staging.
+
+
+> Stage A: `POST /v1/admin/adjustments` and `/v1/admin/credits` require an `Idempotency-Key` header (8–128 chars) for every caller, including break-glass. Reuse the same key to retry safely; a new key for an identical action within 10 minutes returns 409 `possible_duplicate` unless `"confirmDuplicate": true` is sent.

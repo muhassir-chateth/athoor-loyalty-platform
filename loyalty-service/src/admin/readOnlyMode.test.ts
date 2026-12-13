@@ -28,3 +28,13 @@ describe("read-only mode", () => {
     expect((await post("staff-tok")).statusCode).toBe(201); expect(svc.entries()).toHaveLength(1);
   });
 });
+
+describe("financial integrity for every caller", () => {
+  it("break-glass financial mutations without an Idempotency-Key are refused and record nothing", async () => {
+    const svc = build(true);
+    const r = await app!.inject({ method: "POST", url: "/v1/admin/adjustments", headers: { authorization: "Bearer glass-tok" }, payload: { customerId: "c1", points: 5, reason: "no key" } });
+    expect(r.statusCode).toBe(428); expect(svc.entries()).toHaveLength(0);
+    const c = await app!.inject({ method: "POST", url: "/v1/admin/credits", headers: { authorization: "Bearer glass-tok" }, payload: { customerId: "c1", points: 5, action: "offline_action", reason: "no key" } });
+    expect(c.statusCode).toBe(428); expect(svc.entries()).toHaveLength(0);
+  });
+});
