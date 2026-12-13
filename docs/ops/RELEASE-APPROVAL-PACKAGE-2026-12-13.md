@@ -1,0 +1,29 @@
+# Release approval package (2026-12-13) — every consequential operation, in order
+Executed in production so far: **nothing** (read-only checks only). Gates 1–2 passed on isolated copies.
+Artefacts: `loyalty-service/` (console/phase1), `release/email-kit`, `release/v4-theme-activation`, `release/notifications/birthday`, `docs/ops/prepared/production-gates/*` (restored-source).
+
+| Step | Operation (who) | Impact | Verification | Rollback |
+|---|---|---|---|---|
+| A | Owner confirms production age key stored offline | — | owner confirmation | — |
+| B | Retire `athoor_backup_ro` (Kiro, SQL editor script 05, fixed + rehearsed) | removes an unused BYPASSRLS role | script self-verifies before COMMIT; next nightly backup succeeds | recreate from 01-script history (not needed) |
+| C | End BLACKFRIDAY26 and GXZ0FD4J8SP2 now (Kiro, admin: set end date) | both 0 uses; no theme/email/order reference; Klaviyo campaigns not checked (out of scope) | codes show Expired | remove the end date |
+| D | Archive The Collection (+ optional redirect to The House Collection) | unpublished, no channels, links, discounts, stock or reviews | House Collection unchanged | status back to Draft |
+| E | Publish the 6 email templates (Kiro via admin session, read-back verified; or owner paste) | new design; panel follows programme; £6.75 / £43.25 wording | read-back = kit; Shopify preview | `email-publish.mjs --revert` |
+| 3 | Gate 3: app version (scopes read_returns, write_customer_data_erasure; compliance webhooks; network declaration) → owner clicks Update | app permissions | admin shows new scopes | release version 5 |
+| 4 | Gate 4: Supabase auth (sign-ups off, URLs, password 12) → owner invite + accept | staff sign-in only | dry-run shows target | PATCH back |
+| 5 | Gate 5: migrations (owner pastes pooler URL; script backs up first) | additive; data identical | script: 28 migrations, identical baseline | `down 5` (guarded) |
+| 4c | Owner staff row (guarded SQL) | one Owner row + audit | script output | delete row |
+| 6 | Gate 6: Render vars (console off, operations off, legacy rules) + fast-forward `main` → deploy | code live, dark; **fixes points metafields** | health commit; smoke; metafield-sync-check: 6 → 0 out of sync after the 03:00 run (or an approved on-demand reconciliation) | redeploy 0233ea4 (metafields stale again; ledger untouched) |
+| L | Live test purchase A £46.24 + B £40.00 and refunds (owner pays/refunds) | real orders | LIVE-PURCHASE-VERIFICATION.md | refunds |
+| 7 | Gate 7: console read-only (owner MFA sign-in) | staff can view | role matrix, token isolation | flag off |
+| 8 | Gate 8: staff operations | staff can adjust/erase | £0 audited test | flag off |
+| 9 | Gate 9: V4 (not before 12 Jan; after commercial sign-off) | rules switch; freeze legacy expiry; theme upload; birthday stays off | runbook in V4-ACTIVATION-DECISIONS.md; rewards page + portal + emails show V4 | env legacy + theme `live-before/`; expiry reversal |
+| 10 | Birthday: BIRTHDAY_REWARD_ENABLED=true + Flow workflow + Messaging email (marketing send) | one code and at most one email per subscribed member per year | staging run first | flag off; disable workflow |
+
+## Points synchronisation defect (production, pre-existing)
+Cause: production metafield definitions `loyalty.points_balance` / `lifetime_points` are `number_decimal` (created by the previous app); the service wrote `number_integer`; Shopify rejects with INVALID_TYPE (reproduced on staging; classified `user_error`: 29 in 24 h). Fix: `7013f56` (writes follow the store's definition; tested + proven against Shopify). Affected (read-only check `metafield-sync-check.mjs`, masked): …0579 shows 91.24 / holds 188; …8707 126.5 / 226; …7187 95 / 195; …4995 83.75 / 84; …4627 55.99 / 50; …5955 no value / 0. Ledger correct in every case; no point is changed by the fix. Repair happens through the existing reconciliation (rewrites display values from the ledger). Note: a second writer (likely Shopify Flow or the previous set-up) still sets 50 at sign-up; harmless.
+
+## GO / NO-GO (evidence)
+- **GO** for steps A–E, 3–8 when approved: rehearsed, tested (4,609 tests), reversible.
+- **NO-GO for Gate 9 (V4) until**: live test purchase passes; owner approves the V4 storefront and portal design; actual costs entered in Finance; Gate 6 has run ≥1 day with metafields in sync; owner commercial sign-off and date.
+- **Not built (needs approval to send)**: lifecycle marketing emails other than birthday; recovery 10% offers.
