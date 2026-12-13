@@ -49,10 +49,11 @@
   const coverageNote = (c) => (c.purchases.coverage && !c.purchases.coverage.complete ? h("div", { class: "notice", role: "status" }, c.purchases.coverage.note) : null);
   const scopeLbl = (c, l) => (c.purchases.computedScope === "visible_orders" ? l + " · visible orders" : l);
   const deliveryChip = (d) => (d ? h("span", { class: "chip " + (DELIVERY[d] || ["", "ghost"])[1] }, (DELIVERY[d] || [d])[0]) : h("span", { class: "unavail" }, "—"));
-  const table = (cols, rows, onRow, opts = {}) => h("div", { class: "wrap" }, h("table", { class: "tbl" },
+  // Tables without sortable columns become stacked cards on small screens (labels from column titles).
+  const table = (cols, rows, onRow, opts = {}) => h("div", { class: "wrap" + (!opts.noStack && !cols.some((c) => c.sortKey) ? " stackable" : "") }, h("table", { class: "tbl" },
     h("thead", {}, h("tr", {}, cols.map((c) => h("th", { class: (c.n ? "n " : "") + (c.sm ? "hide-sm" : ""), scope: "col" }, c.sortKey && opts.onSort ? h("button", { type: "button", onclick: () => opts.onSort(c.sortKey), "aria-label": "Sort by " + c.t }, c.t, opts.sort === c.sortKey ? (opts.dir === "asc" ? " ↑" : " ↓") : "") : c.t)))),
     h("tbody", {}, rows.length ? rows.map((r) => h("tr", onRow ? { class: "go", tabindex: 0, onclick: () => onRow(r), onkeydown: (e) => { if (e.key === "Enter") onRow(r); } } : {},
-      cols.map((c) => h("td", { class: (c.n ? "n " : "") + (c.sm ? "hide-sm" : "") }, c.v(r))))) : h("tr", {}, h("td", { colspan: cols.length, class: "empty" }, opts.empty || "Nothing recorded.")))));
+      cols.map((c) => h("td", { class: (c.n ? "n " : "") + (c.sm ? "hide-sm" : ""), "data-label": typeof c.t === "string" ? c.t : null }, c.v(r))))) : h("tr", {}, h("td", { colspan: cols.length, class: "empty" }, opts.empty || "Nothing recorded.")))));
   const head = (title, ...right) => h("div", { class: "head" }, h("div", {}, h("h1", {}, title)), h("div", { class: "meta" }, ...right));
 
   // ---------- Supabase Auth (REST) ----------
