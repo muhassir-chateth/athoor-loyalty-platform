@@ -77,6 +77,7 @@ import {
 import { InvalidDateRangeError, type DateRange } from "./analytics.js";
 import type { ConsoleReadSource } from "./consoleReads.js";
 import type { Customer360 } from "./customer360.js";
+import { redactForSupport } from "./customer360.js";
 import {
   BENEFIT_REQUEST_TRANSITIONS,
   BenefitRequestInvalidTransitionError,
@@ -251,7 +252,8 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
       const q = z.object({ q: z.string().max(120).default(""), limit: z.coerce.number().int().min(1).max(100).default(25) }).safeParse(req.query);
       if (!q.success) return sendValidationError(reply, q.error);
       noStore(reply);
-      return { customers: await reads.searchCustomers(q.data.q, q.data.limit) };
+      const out = { customers: await reads.searchCustomers(q.data.q, q.data.limit) };
+      return req.adminCtx?.staffRole === "support" ? redactForSupport(out) : out;
     });
     app.get("/console/customers/:customerId", async (req, reply) => {
       const p = z.object({ customerId: z.string().uuid() }).safeParse(req.params);
@@ -259,7 +261,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
       const detail = await reads.customer(p.data.customerId);
       if (!detail) return reply.code(404).send({ error: "not_found" });
       noStore(reply);
-      return detail;
+      return req.adminCtx?.staffRole === "support" ? redactForSupport(detail) : detail;
     });
     app.get("/console/audit", async (req, reply) => {
       const q = z.object({

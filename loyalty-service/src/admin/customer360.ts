@@ -241,3 +241,16 @@ export class Customer360 {
     };
   }
 }
+
+/** Support-role redaction for older read routes: masks email/phone, removes address and birthday (server-side). */
+export function redactForSupport<T>(v: T): T {
+  const walk = (x: unknown, k = ""): unknown => {
+    if (/address|birth/i.test(k)) return null;
+    if (Array.isArray(x)) return x.map((e) => walk(e, k));
+    if (x && typeof x === "object" && !(x instanceof Date)) return Object.fromEntries(Object.entries(x as Record<string, unknown>).map(([kk, vv]) => [kk, walk(vv, kk)]));
+    if (typeof x === "string" && /email/i.test(k)) return maskEmail(x);
+    if (typeof x === "string" && /phone/i.test(k)) return maskPhone(x);
+    return x;
+  };
+  return walk(v) as T;
+}

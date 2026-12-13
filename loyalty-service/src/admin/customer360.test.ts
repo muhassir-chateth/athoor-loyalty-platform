@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deliveryStateOf } from "./consoleShopify.js";
-import { maskEmail, maskPhone, tierProgress } from "./customer360.js";
+import { redactForSupport, maskEmail, maskPhone, tierProgress } from "./customer360.js";
 
 const f = (x: Partial<{ displayStatus: string | null; deliveredAt: string | null; inTransitAt: string | null }>) => ({ displayStatus: null, deliveredAt: null, inTransitAt: null, ...x });
 
@@ -31,3 +31,15 @@ describe("support-role masking and tier progress", () => {
     expect(tierProgress("royal_vip", 2000)).toMatchObject({ next: null, remainingGBP: 0, progressPct: 100 });
   });
 });
+describe("support redaction on older read routes", () => {
+  it("masks nested emails and phones and removes address and birthday", () => {
+    const r = redactForSupport({ customers: [{ email: "jane@example.com", phone: "+447700900123", defaultAddress: { city: "London" }, birthMonth: 4, tier: "gold", referrals: [{ referredEmail: "a@b.co" }] }] });
+    expect(r.customers[0].email).not.toContain("jane@");
+    expect(r.customers[0].phone).not.toContain("7700900");
+    expect(r.customers[0].defaultAddress).toBeNull();
+    expect(r.customers[0].birthMonth).toBeNull();
+    expect(r.customers[0].tier).toBe("gold");
+    expect(r.customers[0].referrals[0].referredEmail).not.toBe("a@b.co");
+  });
+});
+
