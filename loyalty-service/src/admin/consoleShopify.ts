@@ -22,7 +22,7 @@ export interface ShopifyAddress { address1: string | null; address2: string | nu
 export interface ShopifyOrderLine { title: string; variantTitle: string | null; sku: string | null; quantity: number; unitPrice: number; total: number; discounted: number }
 export interface ShopifyFulfillment { status: string; displayStatus: string | null; createdAt: string; inTransitAt: string | null; deliveredAt: string | null; estimatedDeliveryAt: string | null; tracking: Array<{ company: string | null; number: string | null; url: string | null }> }
 export interface ShopifyOrder {
-  id: string; name: string; createdAt: string; processedAt: string | null; cancelledAt: string | null; cancelReason: string | null;
+  id: string; name: string; createdAt: string; processedAt: string | null; cancelledAt: string | null; cancelReason: string | null; test: boolean;
   financial: string | null; fulfillment: string | null; currency: string;
   subtotal: number; discounts: number; shipping: number; tax: number; total: number; refunded: number; current: number;
   discountCodes: string[]; lines: ShopifyOrderLine[]; fulfillments: ShopifyFulfillment[];
@@ -76,7 +76,7 @@ function orderOf(n: any, withReturns: boolean): ShopifyOrder {
   }));
   const returns = withReturns ? (n.returns?.nodes ?? []).map((r: any) => ({ status: r.status, name: r.name ?? null })) : null;
   const o: ShopifyOrder = {
-    id: gidNum(n.id), name: n.name, createdAt: n.createdAt, processedAt: n.processedAt ?? null, cancelledAt: n.cancelledAt ?? null, cancelReason: n.cancelReason ?? null,
+    id: gidNum(n.id), name: n.name, createdAt: n.createdAt, processedAt: n.processedAt ?? null, cancelledAt: n.cancelledAt ?? null, cancelReason: n.cancelReason ?? null, test: Boolean(n.test),
     financial: n.displayFinancialStatus ?? null, fulfillment: n.displayFulfillmentStatus ?? null, currency: n.currencyCode,
     subtotal: money(n.subtotalPriceSet), discounts: money(n.totalDiscountsSet), shipping: money(n.totalShippingPriceSet), tax: money(n.totalTaxSet),
     total: money(n.totalPriceSet), refunded: money(n.totalRefundedSet), current: money(n.currentTotalPriceSet),
@@ -91,7 +91,7 @@ function orderOf(n: any, withReturns: boolean): ShopifyOrder {
   return o;
 }
 
-const ORDER_FIELDS = (withReturns: boolean) => `id name createdAt processedAt cancelledAt cancelReason displayFinancialStatus displayFulfillmentStatus currencyCode
+const ORDER_FIELDS = (withReturns: boolean) => `id name createdAt processedAt cancelledAt cancelReason test displayFinancialStatus displayFulfillmentStatus currencyCode
   subtotalPriceSet { shopMoney { amount } } totalDiscountsSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }
   totalTaxSet { shopMoney { amount } } totalPriceSet { shopMoney { amount } } totalRefundedSet { shopMoney { amount } } currentTotalPriceSet { shopMoney { amount } }
   discountCodes

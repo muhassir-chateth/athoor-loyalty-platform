@@ -177,11 +177,12 @@ export class Customer360 {
         v4: v ? { status: v.status, points: v.targetPoints, credited: v.creditedPoints, maturesAt: v.maturesAt, deliveredAt: v.deliveredAt } : null };
     }).map((o) => ({ ...o, points: reconcileOrder({ id: o.id, cancelledAt: o.cancelledAt, total: o.total, refunded: o.refunded, delivery: o.delivery, v4: o.v4 },
       (extras?.ledger ?? []).filter((e) => e.order_ref === o.id).map((e) => ({ type: String(e.entry_type), points: Number(e.points) }))) }));
-    const coverage = shop ? purchaseCoverage(shop.numberOfOrders ?? null, orders.length) : null;
+    const real = orders.filter((o) => !o.test); // Shopify excludes test orders from numberOfOrders and amountSpent
+    const coverage = shop ? purchaseCoverage(shop.numberOfOrders ?? null, real.length) : null;
     const deliverySummary: Record<string, number> = {};
     for (const o of orders) deliverySummary[o.delivery] = (deliverySummary[o.delivery] ?? 0) + 1;
     const exceptions = orders.filter((o) => o.points.flags.length).map((o) => ({ order: o.name, flags: o.points.flags }));
-    const paid = orders.filter((o) => !o.cancelledAt);
+    const paid = orders.filter((o) => !o.cancelledAt && !o.test);
     const spend = paid.reduce((a, o) => a + o.total - o.refunded, 0);
 
     // timeline
@@ -228,9 +229,11 @@ export class Customer360 {
       points,
       ledger: (extras?.ledger ?? []).map((e) => ({ id: e.id, at: new Date(e.created_at!).toISOString(), type: e.entry_type, points: Number(e.points), reason: e.reason, order: e.order_ref ?? null,
         by: e.source_event_id?.startsWith("admin:") ? e.source_event_id.slice(6) : "system" })),
-      purchases: { orders, coverage, deliverySummary, exceptions, computedScope: coverage?.complete ? "all_orders" : "visible_orders", count: shop ? shop.numberOfOrders : null, lifetimeSpendGBP: shop?.amountSpent?.amount ?? null, netPaidGBP: shop ? Math.round(spend * 100) / 100 : null,
+      purchases: { orders, testOrders: orders.length - orders.filter((o) => !o.test).length, coverage, deliverySummary, exceptions, computedScope: coverage?.complete ? "all_orders" : "visible_orders", count: shop ? shop.numberOfOrders : null, lifetimeSpendGBP: shop?.amountSpent?.amount ?? null, netPaidGBP: shop ? Math.round(spend * 100) / 100 : null,
         averageOrderGBP: paid.length ? Math.round((paid.reduce((a, o) => a + o.total, 0) / paid.length) * 100) / 100 : null },
-      deliveryPrivilege: shop ? shop.deliveryPrivilege : null,
+      deliveryPrivilege: shop ? (() => { const dp = shop.deliveryPrivilege as Record<string, unknown> | null; if (!dp || typeof dp !== "object") return null;
+        const code = typeof dp.code === "string" ? dp.code.toUpperCase() : null; const usedOn = code ? usedCodes.get(code) ?? null : null;
+        return { ...dp, usage: usedOn || dp.redeemed_order_id ? "used_verified" : dp.status === "active" ? "unused" : String(dp.status ?? "unknown"), usedOn }; })() : null,
       rewards: { vouchers, birthday: { onFile: Boolean(extras?.bday) }, referrals: loyalty?.referrals ?? null, benefitRequests: extras?.benefits ?? [] },
       fragrance: { purchased, favourite: purchased[0]?.title ?? null, preferences: extras?.prefs ?? [], favourites: extras?.favs ?? [], wishlist: extras?.wish ?? [] },
       privacy: { erasureRequests: extras?.erasure ?? [] },
