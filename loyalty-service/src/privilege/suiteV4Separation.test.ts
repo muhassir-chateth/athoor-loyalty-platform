@@ -21,18 +21,30 @@ const nonTestTs = (dir: string) =>
   readdirSync(join(SRC, dir)).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).map((f) => [f, readFileSync(join(SRC, dir, f), "utf8")] as const);
 
 describe("Management Suite flags are independent of the V4 rule version", () => {
-  const matrix = (["true", "false"] as const).flatMap((consoleOn) =>
-    (["true", "false"] as const).flatMap((opsOn) => (["legacy", "GB-privilege-4.0"] as const).map((rules) => ({ consoleOn, opsOn, rules }))),
-  );
+  const flags = ["true", "false"] as const;
+  const matrix = flags.flatMap((consoleOn) => flags.flatMap((opsOn) => flags.flatMap((birthdayOn) =>
+    (["legacy", "GB-privilege-4.0"] as const).map((rules) => ({ consoleOn, opsOn, birthdayOn, rules })))));
 
-  it.each(matrix)("console=$consoleOn operations=$opsOn rules=$rules", ({ consoleOn, opsOn, rules }) => {
-    const env = { ...STAFF_AUTH, STAFF_CONSOLE_ENABLED: consoleOn, STAFF_OPERATIONS_ENABLED: opsOn, PRIVILEGE_RULE_VERSION: rules };
+  it("covers all 16 combinations of console, operations, birthday and rule version", () => {
+    expect(new Set(matrix.map((m) => JSON.stringify(m))).size).toBe(16);
+  });
+
+  it.each(matrix)("console=$consoleOn operations=$opsOn birthday=$birthdayOn rules=$rules", ({ consoleOn, opsOn, birthdayOn, rules }) => {
+    const env = { ...STAFF_AUTH, STAFF_CONSOLE_ENABLED: consoleOn, STAFF_OPERATIONS_ENABLED: opsOn, BIRTHDAY_REWARD_ENABLED: birthdayOn, PRIVILEGE_RULE_VERSION: rules };
     const config = loadConfig(env);
+    const v4 = rules === "GB-privilege-4.0";
     expect(config.staffConsole.enabled).toBe(consoleOn === "true");
     expect(config.staffConsole.operationsEnabled).toBe(opsOn === "true");
     expect(config.privilegeRuleVersion).toBe(rules);
-    expect(isV4Active(env)).toBe(rules === "GB-privilege-4.0");
+    expect(isV4Active(env)).toBe(v4);
     expect(activeRuleVersion(env)).toBe(rules);
+    expect(birthdayRewardEnabled(env)).toBe(birthdayOn === "true");
+    // Effective behaviour as wired in index.ts: staff operations need the console;
+    // birthday automation needs V4 active AND its own flag. Neither depends on the other switch.
+    const effectiveOps = config.staffConsole.enabled && config.staffConsole.operationsEnabled;
+    const effectiveBirthday = isV4Active(env) && birthdayRewardEnabled(env);
+    expect(effectiveOps).toBe(consoleOn === "true" && opsOn === "true");
+    expect(effectiveBirthday).toBe(v4 && birthdayOn === "true");
   });
 
   it("defaults: console off, operations off, legacy rules", () => {
