@@ -74,6 +74,10 @@ const EnvSchema = z.object({
   SHOPIFY_STOREFRONT_DOMAIN: z.string().min(1).optional(),
   SHOPIFY_ADMIN_API_TOKEN: z.string().min(1).optional(),
   SHOPIFY_WEBHOOK_SECRET: z.string().min(1).optional(),
+  /** Where webhook HMACs are verified from. Shopify signs Dev Dashboard app webhooks with the app's client secret,
+   *  so `client_secret` reuses the bound SHOPIFY_CLIENT_SECRET (no second copy of the secret). Default unchanged. */
+  SHOPIFY_WEBHOOK_HMAC_SOURCE: z.enum(["webhook_secret", "client_secret"]).default("webhook_secret"),
+  SHOPIFY_CLIENT_SECRET: z.string().min(1).optional(),
   SHOPIFY_APP_PROXY_SECRET: z.string().min(1).optional(),
 
   // Admin management surface (task 17.1, Req 10.1). Shared secret presented as
@@ -225,7 +229,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       shopDomain: env.SHOPIFY_SHOP_DOMAIN,
       storefrontDomain: env.SHOPIFY_STOREFRONT_DOMAIN ?? env.SHOPIFY_SHOP_DOMAIN,
       adminApiToken: env.SHOPIFY_ADMIN_API_TOKEN,
-      webhookSecret: env.SHOPIFY_WEBHOOK_SECRET,
+      webhookSecret: env.SHOPIFY_WEBHOOK_HMAC_SOURCE === "client_secret" ? env.SHOPIFY_CLIENT_SECRET : env.SHOPIFY_WEBHOOK_SECRET,
       appProxySecret: env.SHOPIFY_APP_PROXY_SECRET,
       adminApiScopes: ADMIN_API_SCOPES,
       webhookTopics: WEBHOOK_TOPICS,
