@@ -21,7 +21,7 @@ import type { DeliveryState, ShopifyCustomerReader } from "./consoleShopify.js";
 export type Preset = "today" | "7d" | "30d" | "90d" | "12m" | "mtd" | "ytd" | "all" | "custom";
 export interface DayRange { from: string; to: string }
 export interface ExecOrder {
-  id: string; name: string; createdAt: string; cancelledAt: string | null; test: boolean; customerId: string | null;
+  id: string; name: string; createdAt: string; cancelledAt: string | null; test: boolean; /** tagged qa-synthetic: excluded from commercial figures, still order history */ synthetic: boolean; customerId: string | null;
   subtotal: number; discounts: number; shipping: number; tax: number; total: number;
   refunds: Array<{ createdAt: string; amount: number }>; discountCodes: string[];
   lines: Array<{ title: string; quantity: number; discounted: number }>; delivery: DeliveryState;
@@ -84,14 +84,15 @@ interface PeriodMetrics {
 }
 const inR = (day: string, r: DayRange) => day >= r.from && day <= r.to;
 function period(orders: ExecOrder[], customers: ExecCustomer[], hiddenBy: Map<string, number>, r: DayRange): PeriodMetrics {
-  const real = orders.filter((o) => !o.test);
+  const history = orders.filter((o) => !o.test);
+  const real = history.filter((o) => !o.synthetic);
   const placed = real.filter((o) => inR(londonDay(o.createdAt), r));
   const kept = placed.filter((o) => !o.cancelledAt);
   const gross = kept.reduce((a, o) => a + o.subtotal + o.discounts, 0), disc = kept.reduce((a, o) => a + o.discounts, 0);
   const refunds = real.filter((o) => !o.cancelledAt).flatMap((o) => o.refunds).filter((x) => inR(londonDay(x.createdAt), r)).reduce((a, x) => a + x.amount, 0);
   // first visible order per customer (cancelled included: Shopify counts them in numberOfOrders)
   const first = new Map<string, string>();
-  for (const o of real) if (o.customerId) { const d = londonDay(o.createdAt); const f = first.get(o.customerId); if (!f || d < f) first.set(o.customerId, d); }
+  for (const o of history) if (o.customerId) { const d = londonDay(o.createdAt); const f = first.get(o.customerId); if (!f || d < f) first.set(o.customerId, d); }
   const buyers = new Set(kept.filter((o) => o.customerId).map((o) => o.customerId!));
   let nw = 0, ret = 0;
   for (const id of buyers) { const f = first.get(id)!; if (!hiddenBy.get(id) && inR(f, r)) nw++; else ret++; }
@@ -118,7 +119,7 @@ export function computeCommerce(orders: ExecOrder[], customers: ExecCustomer[], 
   const keyOf = (iso: string) => (b.unit === "day" ? londonDay(iso) : londonDay(iso).slice(0, 7));
   const series = b.keys.map((k) => ({ key: k, netSales: 0, orders: 0, previousNetSales: null as number | null }));
   const idx = new Map(b.keys.map((k, i) => [k, i]));
-  const real = orders.filter((o) => !o.test);
+  const real = orders.filter((o) => !o.test && !o.synthetic);
   for (const o of real) {
     if (!inR(londonDay(o.createdAt), range) || o.cancelledAt) continue;
     const i = idx.get(keyOf(o.createdAt)); if (i === undefined) continue;
@@ -143,6 +144,7 @@ export function computeCommerce(orders: ExecOrder[], customers: ExecCustomer[], 
   return {
     coverage: { complete: complete(range), previousComplete: previous ? prevOk : null, hiddenOrders: cov.hiddenOrders, visibleFrom: cov.windowStart,
       testOrdersExcluded: orders.filter((o) => o.test && inR(londonDay(o.createdAt), range)).length,
+      syntheticOrdersExcluded: orders.filter((o) => !o.test && o.synthetic && inR(londonDay(o.createdAt), range)).length,
       note: complete(range) ? null : `Shopify shows orders from ${cov.windowStart} onwards; ${cov.hiddenOrders} older order(s) are not visible until read_all_orders is granted. Figures before that date are incomplete.` },
     kpis: { grossSales: K("grossSales"), discounts: K("discounts"), refunds: K("refunds"), netSales: K("netSales"), delivery: K("delivery"), tax: K("tax"), orders: K("orders"), cancelled: K("cancelled"),
       aov: K("aov"), purchasingCustomers: K("purchasingCustomers"), newCustomers: K("newCustomers"), returningCustomers: K("returningCustomers"), returningRate: K("returningRate"), newAccounts: K("newAccounts"), refundRate: K("refundRate") },
@@ -214,7 +216,7 @@ export class ExecutiveAnalytics {
         grossSales: "Product value before discounts (order subtotal + discounts). Excludes delivery and tax.",
         netSales: "Gross sales − discounts − refunds. Refunds count on the date Shopify issued them and may include refunded delivery or tax.",
         aov: "(Gross sales − discounts) ÷ orders, excluding cancelled orders.",
-        excluded: "Shopify test orders and cancelled orders are excluded from sales. Synthetic QA orders flagged as test are excluded.",
+        excluded: "Shopify test orders, synthetic QA orders (tag qa-synthetic) and cancelled orders are excluded from sales. Synthetic orders still count as order history for coverage and new-customer checks.",
         newCustomer: "A customer whose first-ever order falls in the period (using Shopify's lifetime order count, so older hidden orders count as history).",
         lifetimeSpend: "Shopify lifetime spend and Athoor Privilege qualifying spend are separate figures and are not combined here.",
       },

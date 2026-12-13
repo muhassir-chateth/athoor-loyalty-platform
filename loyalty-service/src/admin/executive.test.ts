@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buckets, computeCommerce, londonDay, resolveRange, type ExecCustomer, type ExecOrder } from "./executive.js";
 
 const now = new Date("2026-12-13T10:00:00Z");
-const o = (p: Partial<ExecOrder>): ExecOrder => ({ id: p.name ?? "1", name: "#1", createdAt: "2026-12-10T12:00:00Z", cancelledAt: null, test: false, customerId: "c1",
+const o = (p: Partial<ExecOrder>): ExecOrder => ({ id: p.name ?? "1", name: "#1", createdAt: "2026-12-10T12:00:00Z", cancelledAt: null, test: false, synthetic: false, customerId: "c1",
   subtotal: 90, discounts: 10, shipping: 5, tax: 15, total: 110, refunds: [], discountCodes: [], lines: [{ title: "Oud", quantity: 1, discounted: 90 }], delivery: "awaiting_fulfilment", ...p });
 
 describe("Europe/London business dates and periods", () => {
@@ -64,5 +64,15 @@ describe("commercial figures", () => {
     const c3 = computeCommerce(orders, [{ shopifyId: "c1", createdAt: "2026-12-01T10:00:00Z", numberOfOrders: 2 }, { shopifyId: "c2", createdAt: "2026-07-01T10:00:00Z", numberOfOrders: 1 }], all.range, all.previous, now);
     expect(c3.coverage.complete).toBe(true);
     expect(c3.coverage.hiddenOrders).toBe(0);
+  });
+  it("excludes qa-synthetic orders from sales but keeps them as order history", () => {
+    const syn = [...orders, o({ name: "#S", customerId: "c2", createdAt: "2026-12-10T12:00:00Z", synthetic: true, subtotal: 500 })];
+    const cs = [customers[0]!, { ...customers[1]!, numberOfOrders: 2 }];
+    const c4 = computeCommerce(syn, cs, r.range, r.previous, now);
+    expect(c4.kpis.netSales.value).toBe(160);
+    expect(c4.coverage.syntheticOrdersExcluded).toBe(1);
+    expect(c4.coverage.hiddenOrders).toBe(0); // the synthetic order is visible history
+    expect(c4.kpis.newCustomers.value).toBe(2); // nothing hidden now: both first orders fall in the range
+    expect(c4.kpis.returningCustomers.value).toBe(0);
   });
 });
