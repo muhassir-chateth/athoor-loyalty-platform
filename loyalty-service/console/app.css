@@ -141,3 +141,5 @@ details.defs{background:var(--paper);border:1px solid var(--line);border-radius:
 @media(max-width:900px){.seg{width:100%;justify-content:space-between}.seg button{padding:6px 8px}.custom{width:100%}.custom input{flex:1}.mini{grid-template-columns:1fr 1fr 1fr}}
 @media(max-width:560px){.kpis{grid-template-columns:1fr 1fr}.mini{grid-template-columns:1fr}.bars li{grid-template-columns:minmax(0,1fr) 70px auto}}
 svg.chart .hit{cursor:pointer}
+.custom input{width:auto;flex:none}.filters .custom{flex-wrap:nowrap}@media(max-width:900px){.filters .custom{flex-wrap:wrap}.custom input{flex:1;width:auto}}
+@media(max-width:560px){.mini{grid-template-columns:repeat(3,minmax(0,1fr))}.mini .kpi .v{font-size:17px}.mini .kpi .l{letter-spacing:.06em}}

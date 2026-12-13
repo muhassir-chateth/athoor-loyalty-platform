@@ -175,7 +175,7 @@
   }
   // ---------- Increment 3: executive overview & analytics ----------
   const SVGNS = "http://www.w3.org/2000/svg";
-  const sv = (tag, attrs, ...kids) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) if (v != null) e.setAttribute(k, v); for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k))); return e; };
+  const sv = (tag, attrs, ...kids) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) if (v != null) e.setAttribute(k, v); for (const k of kids.flat(Infinity)) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k))); return e; };
   const PRESETS = [["today", "Today"], ["7d", "7D"], ["30d", "30D"], ["90d", "90D"], ["12m", "12M"], ["mtd", "MTD"], ["ytd", "YTD"], ["all", "All time"]];
   const dshort = (d) => new Date(d + (d.length === 7 ? "-01" : "") + "T12:00:00Z").toLocaleDateString("en-GB", d.length === 7 ? { month: "short", year: "2-digit" } : { day: "numeric", month: "short" });
   const dlong = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -195,7 +195,9 @@
       h("button", { class: "btn2", type: "button", onclick: () => { location.hash = "#/" + page + "?" + execQs(st, true); } }, icon("refresh"), "Refresh"));
   }
   const delta = (k, invert) => {
-    if (!k || k.change === null || k.change === undefined) return h("span", { class: "delta none" }, k && k.previous === null ? "No comparison" : "—");
+    if (!k || k.value === null || k.value === undefined) return h("span", { class: "delta none" }, "—");
+    if (k.previous === null || k.previous === undefined) return h("span", { class: "delta none" }, "No comparison");
+    if (k.change === null || k.change === undefined) return h("span", { class: "delta " + (k.value === 0 ? "flat" : "none") }, k.value === 0 ? "No change" : "New · previous 0");
     const up = k.change > 0, good = invert ? !up : up;
     return h("span", { class: "delta " + (k.change === 0 ? "flat" : good ? "good" : "bad") }, (k.change > 0 ? "▲ " : k.change < 0 ? "▼ " : "") + Math.abs(k.change).toLocaleString("en-GB", { maximumFractionDigits: 1 }) + "%");
   };
@@ -254,7 +256,7 @@
     return h("div", { class: "panel" }, h("h2", {}, "Gross to net"),
       row("Gross sales", gbp(k.grossSales.value)), row("Discounts", h("span", {}, "−", gbp(k.discounts.value)), "neg"), row("Refunds", h("span", {}, "−", gbp(k.refunds.value)), "neg"),
       row("Net sales", gbp(k.netSales.value), "tot"), row("Delivery charges", gbp(k.delivery.value), "aside"), row("Tax", gbp(k.tax.value), "aside"),
-      h("p", { class: "small muted" }, int(k.cancelled.value) + " cancelled · " + int(c.coverage.testOrdersExcluded) + " test order(s) excluded · refund rate " + (k.refundRate.value === null ? "—" : k.refundRate.value + "%")));
+      h("p", { class: "small muted" }, int(k.cancelled.value) + " cancelled · " + int(c.coverage.testOrdersExcluded) + " test and " + int(c.coverage.syntheticOrdersExcluded || 0) + " synthetic QA order(s) excluded · refund rate " + (k.refundRate.value === null ? "—" : k.refundRate.value + "%")));
   }
   async function overviewView(p) {
     const st = execState(p || new URLSearchParams()); const d = await api("/console/executive?" + execQs(st, p && p.get("fresh")));

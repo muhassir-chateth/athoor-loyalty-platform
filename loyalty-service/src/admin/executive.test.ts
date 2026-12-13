@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isPermitted } from "./permissions.js";
 import { buckets, computeCommerce, londonDay, resolveRange, type ExecCustomer, type ExecOrder } from "./executive.js";
 
 const now = new Date("2026-12-13T10:00:00Z");
@@ -74,5 +75,14 @@ describe("commercial figures", () => {
     expect(c4.coverage.hiddenOrders).toBe(0); // the synthetic order is visible history
     expect(c4.kpis.newCustomers.value).toBe(2); // nothing hidden now: both first orders fall in the range
     expect(c4.kpis.returningCustomers.value).toBe(0);
+  });
+});
+
+describe("executive analytics permissions (server-side)", () => {
+  it("allows Owner and Manager; denies Support", () => {
+    expect(isPermitted("owner", "GET", "/v1/admin/console/executive")).toBe(true);
+    expect(isPermitted("manager", "GET", "/v1/admin/console/executive")).toBe(true);
+    expect(isPermitted("support", "GET", "/v1/admin/console/executive")).toBe(false);
+    expect(isPermitted("support", "GET", "/v1/admin/analytics")).toBe(false);
   });
 });
