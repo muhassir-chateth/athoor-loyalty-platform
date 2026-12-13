@@ -16,6 +16,7 @@ import { redeemV4, type V4DiscountGateway } from "./v4Redemption.js";
 import { ensureCustomerEnrollment } from "../enrollment/ensureCustomerEnrollment.js";
 import { privilegePosition } from "../routes/privilege.js";
 import { consumeLotsFifo } from "../ledger/balance.js";
+import { redeem, RedemptionInsufficientPointsError } from "../redemption/redeem.js";
 
 const URL = process.env.V4_TEST_DATABASE_URL;
 const d = URL ? describe : describe.skip;
@@ -240,6 +241,22 @@ d("THE ATHOOR PRIVILEGE V4.0 — live lifecycle on Postgres", () => {
     expect((await target(order)).status).toBe("pending");
   });
 
+  it("D-2: after the switch, earlier-programme rewards redeem automatically from legacy points only; V4 points are never spent at legacy rates", async () => {
+    const c = ++seq; await paid(c, [line("MAL-OLM-50ML", "45.00")]); const id = await local(c);
+    const leg = await repo.append({ customerId: id, entryType: "adjust", points: 150, reason: "legacy_balance" }, pool);
+    const v4e = await repo.append({ customerId: id, entryType: "adjust", points: 400, reason: "v4_balance" }, pool);
+    await q("INSERT INTO point_lots (customer_id, ledger_entry_id, original_points, remaining_points, expires_at, rule_version) VALUES ($1,$2,150,150,NULL,NULL), ($1,$3,400,400,NULL,'GB-privilege-4.0')", [id, leg.id, v4e.id]);
+    const jobs: string[] = [];
+    const rdeps = { repo, transactor, enqueuer: { enqueueDiscountCode: async (j: { redemptionId: string }) => { jobs.push(j.redemptionId); } } } as never;
+    const out = await redeem(id, "reward_5", `d2-${c}-a`, rdeps);
+    expect(out).toBeTruthy();
+    expect(await legacyPoints(id)).toBe(50);
+    expect(await v4Points(id)).toBe(400);
+    expect(jobs).toHaveLength(1); // the £5 code is minted automatically (no email request)
+    await expect(redeem(id, "reward_35", `d2-${c}-b`, rdeps)).rejects.toBeInstanceOf(RedemptionInsufficientPointsError);
+    expect(await v4Points(id)).toBe(400);
+    expect(await legacyPoints(id)).toBe(50);
+  });
   it("D-5: the freeze script keeps valid legacy points forever, moves no point, and leaves expired lots expired", async () => {
     const c = ++seq; await paid(c, [line("MAL-OLM-50ML", "45.00")]); const id = await local(c);
     const e1 = await repo.append({ customerId: id, entryType: "adjust", points: 40, reason: "legacy_valid" }, pool);
