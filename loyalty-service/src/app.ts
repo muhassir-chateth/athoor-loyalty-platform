@@ -337,6 +337,7 @@ export interface AppDependencies {
   adminAuthenticator?: AdminAuthenticator;
   /** Management Console read model; when absent the console read routes are not registered. */
   consoleReads?: import("./admin/consoleReads.js").ConsoleReadSource;
+  customer360?: import("./admin/customer360.js").Customer360;
   /** Management Console static pages; registered only when supplied (STAFF_CONSOLE_ENABLED). */
   consoleStatic?: import("./console/static.js").ConsoleStaticOptions;
   /**
@@ -727,6 +728,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     analyticsService: deps.analyticsService,
     benefitRequestService: deps.adminBenefitRequestService,
     consoleReads: deps.consoleReads,
+    customer360: deps.customer360,
   });
   if (deps.consoleStatic) {
     app.register(consoleStaticRoutes, deps.consoleStatic);

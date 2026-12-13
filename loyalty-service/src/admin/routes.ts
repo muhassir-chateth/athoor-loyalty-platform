@@ -76,6 +76,7 @@ import {
 } from "./analyticsService.js";
 import { InvalidDateRangeError, type DateRange } from "./analytics.js";
 import type { ConsoleReadSource } from "./consoleReads.js";
+import type { Customer360 } from "./customer360.js";
 import {
   BENEFIT_REQUEST_TRANSITIONS,
   BenefitRequestInvalidTransitionError,
@@ -134,6 +135,8 @@ export interface AdminRouterOptions {
   benefitRequestService?: BenefitRequestService;
   /** Management Console read model (Phase 1). When absent the console read routes are not registered. */
   consoleReads?: ConsoleReadSource;
+  /** Customer 360 (Increment 1): Shopify + ledger merged, read-only. */
+  customer360?: Customer360;
 }
 
 /** Request body for POST /v1/admin/benefit-requests/:id/transition (task 41). */
@@ -212,6 +215,31 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
     const c = req.adminCtx!;
     return { staffId: c.staffId ?? null, name: c.staffName ?? null, email: c.staffEmail ?? null, role: c.staffRole ?? "owner", via: c.via ?? "break_glass" };
   });
+
+  // Customer 360 directory + profile (Increment 1). Read-only; PII masked server-side for Support.
+  const c360 = opts.customer360;
+  if (c360) {
+    app.get("/console/c360", async (req, reply) => {
+      const q = z.object({
+        q: z.string().max(120).default(""), tier: z.enum(["bronze", "silver", "gold", "royal_vip"]).optional(), member: z.enum(["yes", "no"]).optional(),
+        delivery: z.string().regex(/^[a-z_]{3,30}$/).optional(), hasPoints: z.enum(["1"]).optional(), marketing: z.enum(["subscribed"]).optional(),
+        sort: z.enum(["joined", "name", "spend", "orders", "points", "last_purchase"]).default("joined"), dir: z.enum(["asc", "desc"]).default("desc"),
+        page: z.coerce.number().int().min(1).max(10000).default(1), pageSize: z.coerce.number().int().min(10).max(100).default(25), fresh: z.enum(["1"]).optional(),
+      }).safeParse(req.query);
+      if (!q.success) return sendValidationError(reply, q.error);
+      reply.header("cache-control", "no-store");
+      return c360.directory({ ...q.data, hasPoints: q.data.hasPoints === "1", fresh: q.data.fresh === "1" }, req.adminCtx?.staffRole ?? "owner");
+    });
+    app.get("/console/c360/:key", async (req, reply) => {
+      const p = z.object({ key: z.string().regex(/^(\d{1,20}|l:[0-9a-f-]{36})$/) }).safeParse(req.params);
+      if (!p.success) return sendValidationError(reply, p.error);
+      const fresh = (req.query as { fresh?: string })?.fresh === "1";
+      const prof = await c360.profile(p.data.key, req.adminCtx?.staffRole ?? "owner", fresh);
+      if (!prof) return reply.code(404).send({ error: "not_found" });
+      reply.header("cache-control", "no-store");
+      return prof;
+    });
+  }
 
   // Management Console read surfaces (Phase 1). Read-only; role-gated by the matrix.
   const reads = opts.consoleReads;
