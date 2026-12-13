@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isPermitted } from "./permissions.js";
-import { buckets, computeCommerce, londonDay, resolveRange, type ExecCustomer, type ExecOrder } from "./executive.js";
+import { retentionOf, buckets, computeCommerce, londonDay, resolveRange, type ExecCustomer, type ExecOrder } from "./executive.js";
 
 const now = new Date("2026-12-13T10:00:00Z");
 const o = (p: Partial<ExecOrder>): ExecOrder => ({ id: p.name ?? "1", name: "#1", createdAt: "2026-12-10T12:00:00Z", cancelledAt: null, test: false, synthetic: false, customerId: "c1",
@@ -84,5 +84,28 @@ describe("executive analytics permissions (server-side)", () => {
     expect(isPermitted("manager", "GET", "/v1/admin/console/executive")).toBe(true);
     expect(isPermitted("support", "GET", "/v1/admin/console/executive")).toBe(false);
     expect(isPermitted("support", "GET", "/v1/admin/analytics")).toBe(false);
+  });
+});
+
+describe("retention", () => {
+  const ord = (id: string, c: string | null, day: string, extra: Partial<ExecOrder> = {}): ExecOrder => ({ id, name: id, createdAt: day + "T12:00:00Z", cancelledAt: null, test: false, synthetic: false, customerId: c,
+    subtotal: 10, discounts: 0, shipping: 0, tax: 0, total: 10, refunds: [], discountCodes: [], lines: [], delivery: "awaiting_fulfilment", ...extra });
+  const range = { from: "2026-10-01", to: "2026-12-13" }; const keyOf = (iso: string) => londonDay(iso).slice(0, 7);
+  it("frequency, repeat rate, cohorts and trend from visible orders; hidden history is separate", () => {
+    const orders = [ord("1", "a", "2026-10-05"), ord("2", "a", "2026-11-06"), ord("3", "b", "2026-10-20"), ord("4", "c", "2026-11-01"), ord("5", "c", "2026-11-20", { cancelledAt: "x" }), ord("6", "h", "2026-12-01")];
+    const r = retentionOf(orders, new Map([["h", 3]]), range, keyOf, ["2026-10", "2026-11", "2026-12"]);
+    expect(r.frequency).toEqual({ one: 2, two: 1, threePlus: 0, unknownHistory: 1 }); // cancelled #5 ignored
+    expect(r.repeatRate).toBe(33.3);
+    expect(r.medianDaysBetween).toBe(32); // 5 Oct → 6 Nov
+    expect(r.cohorts.find((x) => x.month === "2026-10")).toMatchObject({ size: 2, retained: [{ m: 1, pct: 50 }, { m: 2, pct: 0 }, { m: 3, pct: 0 }] });
+    expect(r.trend.find((x) => x.key === "2026-11")).toMatchObject({ buyers: 2, returning: 1, rate: 50 }); // a returns, c is new
+    expect(r.trend.find((x) => x.key === "2026-12")).toMatchObject({ buyers: 1, returning: 1 }); // h has hidden history
+  });
+  it("uses Shopify discount allocations when present", () => {
+    const now = new Date("2026-12-13T10:00:00Z"); const rr = resolveRange("7d", now);
+    const o = ord("9", "a", "2026-12-10", { discounts: 10, discountCodes: ["A", "B"], codeAllocations: { A: 7.5, B: 2.5 } });
+    const c = computeCommerce([o], [{ shopifyId: "a", createdAt: "2026-12-01T00:00:00Z", numberOfOrders: 1 }], rr.range, rr.previous, now);
+    expect(c.discountCodes.map((x) => [x.code, x.amountGBP, x.estimated])).toEqual([["A", 7.5, false], ["B", 2.5, false]]);
+    expect(c.estimatedCodeOrders).toBe(0);
   });
 });

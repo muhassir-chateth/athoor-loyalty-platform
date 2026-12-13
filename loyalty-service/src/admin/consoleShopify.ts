@@ -25,7 +25,7 @@ export interface ShopifyOrder {
   id: string; name: string; createdAt: string; processedAt: string | null; cancelledAt: string | null; cancelReason: string | null; test: boolean;
   financial: string | null; fulfillment: string | null; currency: string;
   subtotal: number; discounts: number; shipping: number; tax: number; total: number; refunded: number; current: number;
-  discountCodes: string[]; lines: ShopifyOrderLine[]; fulfillments: ShopifyFulfillment[];
+  discountCodes: string[]; /** Shopify discount allocations summed per code (exact); null when Shopify returned none */ codeAllocations: Record<string, number> | null; lines: ShopifyOrderLine[]; fulfillments: ShopifyFulfillment[];
   refunds: Array<{ createdAt: string; amount: number; note: string | null }>;
   returns: Array<{ status: string; name: string | null }> | null; // null = unavailable (no read_returns)
   delivery: DeliveryState;
@@ -83,6 +83,11 @@ function orderOf(n: any, withReturns: boolean): ShopifyOrder {
     subtotal: money(n.subtotalPriceSet), discounts: money(n.totalDiscountsSet), shipping: money(n.totalShippingPriceSet), tax: money(n.totalTaxSet),
     total: money(n.totalPriceSet), refunded: money(n.totalRefundedSet), current: money(n.currentTotalPriceSet),
     discountCodes: n.discountCodes ?? [],
+    codeAllocations: (() => { const m: Record<string, number> = {}; let any = false;
+      const add = (a: any) => { const c = a?.discountApplication?.code; if (!c) return; any = true; const k = String(c).toUpperCase(); m[k] = Math.round(((m[k] ?? 0) + money(a.allocatedAmountSet)) * 100) / 100; };
+      for (const l of n.lineItems?.nodes ?? []) for (const a of l.discountAllocations ?? []) add(a);
+      for (const sl of n.shippingLines?.nodes ?? []) for (const a of sl.discountAllocations ?? []) add(a);
+      return any ? m : null; })(),
     lines: (n.lineItems?.nodes ?? []).map((l: any) => ({ title: l.title, variantTitle: l.variantTitle ?? null, sku: l.sku ?? null, quantity: Number(l.quantity),
       unitPrice: money(l.originalUnitPriceSet), total: money(l.originalTotalSet), discounted: money(l.discountedTotalSet) })),
     fulfillments,
@@ -97,7 +102,8 @@ const ORDER_FIELDS = (withReturns: boolean) => `id name createdAt processedAt ca
   subtotalPriceSet { shopMoney { amount } } totalDiscountsSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }
   totalTaxSet { shopMoney { amount } } totalPriceSet { shopMoney { amount } } totalRefundedSet { shopMoney { amount } } currentTotalPriceSet { shopMoney { amount } }
   discountCodes
-  lineItems(first: 30) { nodes { title variantTitle sku quantity originalUnitPriceSet { shopMoney { amount } } originalTotalSet { shopMoney { amount } } discountedTotalSet { shopMoney { amount } } } }
+  lineItems(first: 30) { nodes { title variantTitle sku quantity originalUnitPriceSet { shopMoney { amount } } originalTotalSet { shopMoney { amount } } discountedTotalSet { shopMoney { amount } } discountAllocations { allocatedAmountSet { shopMoney { amount } } discountApplication { ... on DiscountCodeApplication { code } } } } }
+  shippingLines(first: 5) { nodes { discountAllocations { allocatedAmountSet { shopMoney { amount } } discountApplication { ... on DiscountCodeApplication { code } } } } }
   fulfillments(first: 10) { status displayStatus createdAt inTransitAt deliveredAt estimatedDeliveryAt trackingInfo { company number url } }
   refunds(first: 10) { createdAt note totalRefundedSet { shopMoney { amount } } }
   ${withReturns ? "returns(first: 5) { nodes { status name } }" : ""}`;
@@ -146,7 +152,7 @@ export class ShopifyCustomerReader {
           const o = orderOf(n, withReturns);
           out.push({ id: o.id, name: o.name, createdAt: o.createdAt, cancelledAt: o.cancelledAt, test: o.test, synthetic: (n.tags ?? []).includes("qa-synthetic"),
             customerId: n.customer?.id ? gidNum(n.customer.id) : null, subtotal: o.subtotal, discounts: o.discounts, shipping: o.shipping, tax: o.tax, total: o.total,
-            refunds: o.refunds.map((x) => ({ createdAt: x.createdAt, amount: x.amount })), discountCodes: o.discountCodes,
+            refunds: o.refunds.map((x) => ({ createdAt: x.createdAt, amount: x.amount })), discountCodes: o.discountCodes, codeAllocations: o.codeAllocations,
             lines: o.lines.map((l) => ({ title: l.title, quantity: l.quantity, discounted: l.discounted })), delivery: o.delivery });
         }
         if (!r.orders.pageInfo.hasNextPage) break;

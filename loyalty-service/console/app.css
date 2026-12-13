@@ -143,3 +143,5 @@ details.defs{background:var(--paper);border:1px solid var(--line);border-radius:
 svg.chart .hit{cursor:pointer}
 .custom input{width:auto;flex:none}.filters .custom{flex-wrap:nowrap}@media(max-width:900px){.filters .custom{flex-wrap:wrap}.custom input{flex:1;width:auto}}
 @media(max-width:560px){.mini{grid-template-columns:repeat(3,minmax(0,1fr))}.mini .kpi .v{font-size:17px}.mini .kpi .l{letter-spacing:.06em}}
+.none-v{color:var(--muted);font-family:var(--sans);font-size:14px;font-style:normal}
+@media(max-width:600px){svg.chart .ax{font-size:11px}}

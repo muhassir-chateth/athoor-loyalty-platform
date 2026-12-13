@@ -201,7 +201,8 @@
     const up = k.change > 0, good = invert ? !up : up;
     return h("span", { class: "delta " + (k.change === 0 ? "flat" : good ? "good" : "bad") }, (k.change > 0 ? "▲ " : k.change < 0 ? "▼ " : "") + Math.abs(k.change).toLocaleString("en-GB", { maximumFractionDigits: 1 }) + "%");
   };
-  const mk = (label, k, fmtv, sub, opts = {}) => kpi(label, k && k.value !== null && k.value !== undefined ? fmtv(k.value) : UN(), h("span", { class: "kpisub" }, delta(k, opts.invert), sub ? h("span", { class: "muted" }, " ", sub) : null), opts);
+  const NONE = () => h("span", { class: "none-v" }, "No orders in period");
+  const mk = (label, k, fmtv, sub, opts = {}) => kpi(label, k && k.value !== null && k.value !== undefined ? fmtv(k.value) : k ? NONE() : UN(), h("span", { class: "kpisub" }, delta(k, opts.invert), sub ? h("span", { class: "muted" }, " ", sub) : null), opts);
   const ctx = (d) => h("p", { class: "ctx muted small" }, rangeLbl(d.range), d.previous ? " · compared with " + rangeLbl(d.previous) : " · no comparison period", " · Europe/London · GBP");
   function covNotices(d) {
     const c = d.commerce;
@@ -210,13 +211,13 @@
       c && c.coverage.complete && d.previous && c.coverage.previousComplete === false ? h("div", { class: "notice", role: "status" }, "The comparison period reaches before Shopify's visible order window, so comparisons are withheld.") : null];
   }
   function lineChart(points, opts) {
-    const W = 640, H = 220, P = { l: 52, r: 12, t: 14, b: 28 }, n = points.length;
+    const narrow = window.innerWidth < 600, W = narrow ? 360 : 640, H = narrow ? 230 : 220, P = { l: narrow ? 44 : 52, r: 10, t: 14, b: 28 }, n = points.length;
     const vals = points.flatMap((p) => [p.v, p.p]).filter((v) => v !== null && v !== undefined);
-    const max = Math.max(1, ...vals), min = Math.min(0, ...vals); const step = Math.pow(10, Math.floor(Math.log10(max - min || 1))); const top = Math.ceil(max / step) * step;
+    const max = Math.max(...vals, 0), min = Math.min(0, ...vals); const raw = Math.max((max - min) / 2, 1e-9), mag = Math.pow(10, Math.floor(Math.log10(raw))); const step = max === min ? 1 : [1, 2, 5, 10].map((m) => m * mag).find((x) => x >= raw); const top = max === min ? min + 2 : Math.ceil(max / step) * step;
     const x = (i) => P.l + (n === 1 ? (W - P.l - P.r) / 2 : (i * (W - P.l - P.r)) / (n - 1)), y = (v) => P.t + (H - P.t - P.b) * (1 - (v - min) / (top - min || 1));
     const path = (k) => points.map((p, i) => (p[k] === null || p[k] === undefined ? null : (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p[k]).toFixed(1))).filter(Boolean).join(" ").replace(/^L/, "M");
-    const grid = [0, 0.5, 1].map((f) => { const v = min + (top - min) * f; return [sv("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), class: "gl" }), sv("text", { x: P.l - 8, y: y(v) + 4, class: "ax", "text-anchor": "end" }, opts.axis(v))]; });
-    const every = Math.max(1, Math.ceil(n / 7));
+    const ticks = []; for (let v = min; v <= top + step / 1e6; v += max === min ? 1 : step) ticks.push(v); const grid = ticks.map((v) => [sv("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), class: "gl" }), sv("text", { x: P.l - 8, y: y(v) + 4, class: "ax", "text-anchor": "end" }, opts.axis(v, step))]);
+    const every = Math.max(1, Math.ceil(n / (narrow ? 4 : 7)));
     const tip = h("div", { class: "tip", hidden: true });
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": opts.label },
       grid, points.map((p, i) => (i % every === 0 || i === n - 1 ? sv("text", { x: x(i), y: H - 8, class: "ax", "text-anchor": "middle" }, dshort(p.key)) : null)),
@@ -267,12 +268,36 @@
       h("div", { class: "grid kpis" }, mk("Net sales", k.netSales, gbp, null, { feature: true, icon: "liabilities" }), mk("Orders", k.orders, int, null, { icon: "order" }), mk("Average order", k.aov, gbp),
         mk("New customers", k.newCustomers, int, null, { icon: "customers" }), mk("Returning customers", k.returningRate, (v) => v + "%", k.purchasingCustomers && k.purchasingCustomers.value !== null ? "of " + k.purchasingCustomers.value + " buyers" : null),
         kpi("Outstanding liability", h("span", {}, gbp(L.totals.currentLiabilityGBP.low), " – ", gbp(L.totals.currentLiabilityGBP.high)), h("span", { class: "muted" }, "Points + issued vouchers · as of now"), { icon: "points" })),
-      c ? h("div", { class: "cols w" }, h("div", { class: "panel" }, h("h2", {}, "Net sales"), lineChart(pts, { label: "Net sales", fmt: gbp, axis: (v) => "£" + Math.round(v).toLocaleString("en-GB"), onPick: (pt) => { drill.replaceChildren(drillList(d, pt.key)); drill.scrollIntoView({ behavior: "smooth", block: "nearest" }); } }), drill), bridge(c)) : null,
+      c ? h("div", { class: "cols w" }, h("div", { class: "panel" }, h("h2", {}, "Net sales"), lineChart(pts, { label: "Net sales", fmt: gbp, axis: (v, st) => "£" + v.toLocaleString("en-GB", { maximumFractionDigits: st < 1 ? 2 : 0 }), onPick: (pt) => { drill.replaceChildren(drillList(d, pt.key)); drill.scrollIntoView({ behavior: "smooth", block: "nearest" }); } }), drill), bridge(c)) : null,
       h("div", { class: "cols" },
         h("div", { class: "panel" }, h("h2", {}, "Top fragrances"), c ? bars(c.fragrances.slice(0, 5).map((f) => ({ label: f.title, value: f.netGBP, sub: f.quantity + " bottle" + (f.quantity === 1 ? "" : "s") })), { fmt: gbp }) : UN(), h("p", { class: "small" }, h("a", { href: "#/analytics?" + execQs(st) }, "Full analytics"))),
         h("div", { class: "panel" }, h("h2", {}, "The Athoor Privilege"), h("div", { class: "mini" }, mk("New members", d.membership.newMembers, int), mk("Points earned", d.membership.earned, int), mk("Points redeemed", d.membership.redeemed, int)),
           bars(tierRows(d), { fmt: int, empty: "No members yet." }), h("p", { class: "small muted" }, "Tier mix is current, not period-based. Liability is valued under the approved rules; pending V4 points are potential exposure only. ", h("a", { href: "#/liabilities" }, "Breakdown")))),
       DEF(d));
+  }
+  function retentionSection(c) {
+    const R = c.retention, F = R.frequency, known = F.one + F.two + F.threePlus;
+    const tr = R.trend.map((t) => ({ key: t.key, v: t.rate, n: t.buyers }));
+    return h("div", { class: "section" }, h("h2", {}, "Retention & repeat purchase"),
+      h("div", { class: "grid kpis" }, kpi("Repeat-purchase rate", R.repeatRate === null ? NONE() : R.repeatRate + "%", "buyers with 2+ visible orders"), kpi("Median days between orders", R.medianDaysBetween === null ? h("span", { class: "none-v" }, "No repeat orders") : int(R.medianDaysBetween)),
+        kpi("Unknown history", int(F.unknownHistory), "older orders hidden by Shopify")),
+      h("div", { class: "cols" },
+        h("div", { class: "panel" }, h("h3", {}, "Order frequency (visible orders)"), known ? bars([["1 order", F.one], ["2 orders", F.two], ["3+ orders", F.threePlus]].map(([l, v]) => ({ label: l, value: v })), { fmt: int }) : h("p", { class: "muted small" }, "No orders in period."),
+          h("p", { class: "small muted" }, "Customers whose older orders Shopify hides are excluded from frequency and cohorts until read_all_orders is granted.")),
+        h("div", { class: "panel" }, h("h3", {}, "Monthly cohorts"), table([{ t: "First order", v: (r) => dshort(r.month) }, { t: "Customers", n: 1, v: (r) => int(r.size) }, ...[1, 2, 3].map((m) => ({ t: "M+" + m, n: 1, v: (r) => r.retained[m - 1].pct + "%" }))], R.cohorts, null, { empty: "No new-customer cohorts in this period." }),
+          h("p", { class: "small muted" }, "Share of each first-order cohort that ordered again 1, 2 or 3 months later. Recent cohorts have not had time to return."))),
+      h("div", { class: "panel" }, h("h3", {}, "Returning-customer share"), tr.some((t) => t.n) ? lineChart(tr, { label: "Returning share", fmt: (v) => (v === null ? "—" : v + "%"), axis: (v) => Math.round(v) + "%" }) : h("p", { class: "muted small" }, "No orders in period.")));
+  }
+  function liabilityTrend(L) {
+    if (!L) return null;
+    const pts = L.points.map((p) => ({ key: p.month, v: Math.round((p.legacyGBP.high + p.v4GBP) * 100) / 100, p: p.pendingPotentialGBP }));
+    const R = L.reconciliation, ok = R.ledgerLegacy === R.liveLegacy && R.ledgerV4 === R.liveV4;
+    return h("div", { class: "section" }, h("h2", {}, "Liability trend (month-end)"),
+      h("div", { class: "panel" }, lineChart(pts, { label: "Points liability", pLabel: "Pending potential", fmt: gbp, axis: (v, st) => "£" + v.toLocaleString("en-GB", { maximumFractionDigits: st < 1 ? 2 : 0 }) }),
+        table([{ t: "Month end", v: (p) => dshort(p.month) }, { t: "Legacy points", n: 1, sm: 1, v: (p) => int(p.legacyPoints) }, { t: "Legacy value", n: 1, v: (p) => h("span", {}, gbp(p.legacyGBP.low), " – ", gbp(p.legacyGBP.high)) }, { t: "V4 value", n: 1, v: (p) => gbp(p.v4GBP) },
+          { t: "Vouchers issued in month", n: 1, sm: 1, v: (p) => gbp(p.vouchersIssuedGBP) }, { t: "Pending potential", n: 1, sm: 1, v: (p) => gbp(p.pendingPotentialGBP) }], L.points.slice().reverse()),
+        h("p", { class: "small muted" }, "Rebuilt from the points ledger at each Europe/London month end; scheme is taken from the lot an earn created, the reward a spend bought, or the V4 order a clawback reversed. Line shows legacy (upper value) + V4 points; dashed line shows pending V4 potential (an upper bound: return dates are not recorded). Issued vouchers are shown as issued in each month, because their later use dates are not recorded. ",
+          ok ? "The latest month end reconciles exactly with today's point lots." : h("b", {}, "The latest month end differs from today's lots (ledger " + R.ledgerLegacy + "/" + R.ledgerV4 + " vs lots " + R.liveLegacy + "/" + R.liveV4 + ")."))));
   }
   async function analyticsView(p) {
     const st = execState(p || new URLSearchParams()); const d = await api("/console/executive?" + execQs(st, p && p.get("fresh")));
@@ -286,14 +311,15 @@
         mk("New Shopify accounts", k.newAccounts, int, "acquisition"), kpi("Guest orders", c ? int(c.guestOrders) : UN(), "No customer account")), h("p", { class: "small" }, h("a", { href: "#/customers?sort=joined&dir=desc" }, "Newest customers in Customer 360"))),
       h("div", { class: "cols" },
         h("div", { class: "panel" }, h("h2", {}, "Fragrance performance"), c ? table([{ t: "Fragrance", v: (f) => f.title }, { t: "Bottles", n: 1, v: (f) => int(f.quantity) }, { t: "Orders", n: 1, sm: 1, v: (f) => int(f.orders) }, { t: "Net (after discounts)", n: 1, v: (f) => gbp(f.netGBP) }], c.fragrances, null, { empty: "No fragrance sales in this period." }) : UN()),
-        h("div", { class: "panel" }, h("h2", {}, "Discount codes"), c ? table([{ t: "Code", v: (x) => h("span", { class: "mono" }, x.code) }, { t: "Orders", n: 1, v: (x) => int(x.orders) }, { t: "Discount given (est.)", n: 1, v: (x) => gbp(x.amountGBP) }], c.discountCodes, null, { empty: "No discount codes used in this period." }) : UN(),
-          c ? h("p", { class: "small muted" }, "Estimate: where an order has several codes, its discount is split evenly between them (Shopify line-level allocations are not yet read). Single-code orders are exact. Automatic discounts appear in the total only.") : null)),
+        h("div", { class: "panel" }, h("h2", {}, "Discount codes"), c ? table([{ t: "Code", v: (x) => h("span", { class: "mono" }, x.code) }, { t: "Orders", n: 1, v: (x) => int(x.orders) }, { t: "Discount given", n: 1, v: (x) => h("span", {}, gbp(x.amountGBP), x.estimated ? h("span", { class: "muted" }, " est.") : null) }], c.discountCodes, null, { empty: "No discount codes used in this period." }) : UN(),
+          c ? h("p", { class: "small muted" }, "Amounts use Shopify’s own discount allocations. “est.” marks multi-code orders where Shopify returned no code allocation, split evenly. Automatic discounts appear in the total only.") : null)),
       h("div", { class: "cols" },
-        h("div", { class: "panel" }, h("h2", {}, "Points earned vs redeemed"), lineChart(memPts, { pLabel: "Redeemed", label: "Earned points", fmt: (v) => int(v), axis: (v) => Math.round(v).toLocaleString("en-GB") }), h("p", { class: "small muted" }, "From the loyalty ledger (complete history). Expired " + m.expired.value + " · reversed " + m.reversed.value + ".")),
+        h("div", { class: "panel" }, h("h2", {}, "Points earned vs redeemed"), lineChart(memPts, { pLabel: "Redeemed", label: "Earned points", fmt: (v) => int(v), axis: (v, st) => v.toLocaleString("en-GB", { maximumFractionDigits: st < 1 ? 1 : 0 }) }), h("p", { class: "small muted" }, "From the loyalty ledger (complete history). Expired " + m.expired.value + " · reversed " + m.reversed.value + ".")),
         h("div", { class: "panel" }, h("h2", {}, "Delivery status"), c ? bars(Object.entries(c.delivery).map(([s, n]) => ({ label: DL(s), value: n, href: "#/customers?delivery=" + s })), { fmt: int, empty: "No orders in this period." }) : UN(), h("p", { class: "small muted" }, "Orders placed in the period. Delivered means verified by the carrier or confirmed by staff. Returns read from Shopify."))),
       h("div", { class: "section" }, h("h2", {}, "The Athoor Privilege"), h("div", { class: "grid kpis" }, mk("New members", m.newMembers, int), mk("Points earned", m.earned, int), mk("Points redeemed", m.redeemed, int),
         kpi("Redemption rate", loyalty ? pct(loyalty.redemption.redemptionRate, 100) : UN(), "members who redeemed"), kpi("Enrolled", loyalty ? pct(loyalty.engagement.enrolledPct) : UN(), "of customers"), kpi("Active", loyalty ? pct(loyalty.engagement.activePct) : UN(), "in period")),
         h("div", { class: "panel" }, h("h3", {}, "Tier mix (current)"), bars(tierRows(d), { fmt: int, empty: "No members yet." }))),
+      c ? retentionSection(c) : null, liabilityTrend(d.liabilityHistory),
       DEF(d));
   }
   function auditTable(rows) {

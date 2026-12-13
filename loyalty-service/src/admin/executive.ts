@@ -23,7 +23,7 @@ export interface DayRange { from: string; to: string }
 export interface ExecOrder {
   id: string; name: string; createdAt: string; cancelledAt: string | null; test: boolean; /** tagged qa-synthetic: excluded from commercial figures, still order history */ synthetic: boolean; customerId: string | null;
   subtotal: number; discounts: number; shipping: number; tax: number; total: number;
-  refunds: Array<{ createdAt: string; amount: number }>; discountCodes: string[];
+  refunds: Array<{ createdAt: string; amount: number }>; discountCodes: string[]; codeAllocations?: Record<string, number> | null;
   lines: Array<{ title: string; quantity: number; discounted: number }>; delivery: DeliveryState;
 }
 export interface ExecCustomer { shopifyId: string; createdAt: string; numberOfOrders: number }
@@ -105,6 +105,34 @@ function period(orders: ExecOrder[], customers: ExecCustomer[], hiddenBy: Map<st
   };
 }
 
+/** Retention from visible commercial orders. Customers with hidden older orders have an unknown cohort and are reported separately. */
+export function retentionOf(real: ExecOrder[], hidden: Map<string, number>, range: DayRange, keyOf: (iso: string) => string, keys: string[]) {
+  const kept = real.filter((o) => !o.cancelledAt && o.customerId);
+  const byC = new Map<string, string[]>(); for (const o of kept) (byC.get(o.customerId!) ?? byC.set(o.customerId!, []).get(o.customerId!)!).push(londonDay(o.createdAt));
+  for (const v of byC.values()) v.sort();
+  const freq = { one: 0, two: 0, threePlus: 0, unknownHistory: 0 };
+  for (const [id, v] of byC) { if (hidden.get(id)) { freq.unknownHistory++; continue; } if (v.length === 1) freq.one++; else if (v.length === 2) freq.two++; else freq.threePlus++; }
+  const known = freq.one + freq.two + freq.threePlus;
+  const repeatRate = known ? Math.round(((freq.two + freq.threePlus) / known) * 1000) / 10 : null;
+  const gaps: number[] = []; for (const [id, v] of byC) if (!hidden.get(id)) for (let i = 1; i < v.length; i++) gaps.push(daysBetween(v[i - 1]!, v[i]!) - 1);
+  gaps.sort((a, b) => a - b); const medianDaysBetween = gaps.length ? gaps[Math.floor(gaps.length / 2)]! : null;
+  // monthly cohorts by first order (known history only), share ordering again in later months
+  const mk = (d: string) => d.slice(0, 7); const cohorts = new Map<string, { size: number; later: Map<number, number> }>();
+  for (const [id, v] of byC) { if (hidden.get(id)) continue; const c = mk(v[0]!); if (!inR(v[0]!, range)) continue; const e = cohorts.get(c) ?? { size: 0, later: new Map() }; e.size++;
+    const months = new Set(v.slice(1).map((d) => (Number(d.slice(0, 4)) - Number(c.slice(0, 4))) * 12 + Number(d.slice(5, 7)) - Number(c.slice(5, 7))).filter((m) => m > 0));
+    for (const m of months) e.later.set(m, (e.later.get(m) ?? 0) + 1); cohorts.set(c, e); }
+  const cohortRows = [...cohorts.entries()].sort().map(([month, e]) => ({ month, size: e.size, retained: [1, 2, 3].map((m) => ({ m, pct: Math.round(((e.later.get(m) ?? 0) / e.size) * 1000) / 10 })) }));
+  // returning-customer share per chart bucket
+  const first = new Map<string, string>(); for (const [id, v] of byC) first.set(id, v[0]!);
+  const trend = keys.map((k) => { const buyers = new Set(kept.filter((o) => inR(londonDay(o.createdAt), range) && keyOf(o.createdAt) === k).map((o) => o.customerId!)); let ret = 0;
+    for (const id of buyers) if (hidden.get(id) || keyOf(first.get(id)! + "T12:00:00Z") !== k && first.get(id)! < (k.length === 7 ? k + "-01" : k)) ret++;
+    return { key: k, buyers: buyers.size, returning: ret, rate: buyers.size ? Math.round((ret / buyers.size) * 1000) / 10 : null }; });
+  return { frequency: freq, repeatRate, medianDaysBetween, cohorts: cohortRows, trend };
+}
+
+/** Month-end liability reconstructed from the ledger (no today's balances applied backwards). */
+export interface LiabilityPoint { month: string; asOf: string; legacyPoints: number; v4Points: number; legacyGBP: { low: number; high: number }; v4GBP: number; vouchersIssuedGBP: number; pendingPotentialGBP: number }
+
 export interface MembershipPeriod { earned: number; redeemed: number; expired: number; reversed: number; newMembers: number; series: Record<string, { earned: number; redeemed: number }> }
 
 /** Pure: everything the dashboard needs for one range. */
@@ -134,12 +162,18 @@ export function computeCommerce(orders: ExecOrder[], customers: ExecCustomer[], 
     series.forEach((s, i) => { s.previousNetSales = i < pv.length ? r2(pv[i]!) : null; });
   }
   series.forEach((s) => { s.netSales = r2(s.netSales); });
+  const retention = retentionOf(real, cov.hiddenByCustomer, range, keyOf, b.keys);
   const placed = real.filter((o) => inR(londonDay(o.createdAt), range));
   const kept = placed.filter((o) => !o.cancelledAt);
   const frag = new Map<string, { title: string; quantity: number; netGBP: number; orders: number }>();
   for (const o of kept) for (const l of o.lines) { const f = frag.get(l.title) ?? { title: l.title, quantity: 0, netGBP: 0, orders: 0 }; f.quantity += l.quantity; f.netGBP = r2(f.netGBP + l.discounted); f.orders++; frag.set(l.title, f); }
-  const codes = new Map<string, { code: string; orders: number; amountGBP: number }>();
-  for (const o of kept) if (o.discountCodes.length) { const share = o.discounts / o.discountCodes.length; for (const c of o.discountCodes) { const k = c.toUpperCase(); const e = codes.get(k) ?? { code: k, orders: 0, amountGBP: 0 }; e.orders++; e.amountGBP = r2(e.amountGBP + share); codes.set(k, e); } }
+  const codes = new Map<string, { code: string; orders: number; amountGBP: number; estimated: boolean }>();
+  let estimatedCodeOrders = 0;
+  for (const o of kept) if (o.discountCodes.length) {
+    const exact = o.codeAllocations && Object.keys(o.codeAllocations).length ? o.codeAllocations : null;
+    if (!exact && o.discountCodes.length > 1) estimatedCodeOrders++;
+    for (const c of o.discountCodes) { const k = c.toUpperCase(); const e = codes.get(k) ?? { code: k, orders: 0, amountGBP: 0, estimated: false };
+      e.orders++; e.amountGBP = r2(e.amountGBP + (exact ? exact[k] ?? 0 : o.discounts / o.discountCodes.length)); if (!exact && o.discountCodes.length > 1) e.estimated = true; codes.set(k, e); } }
   const delivery: Record<string, number> = {}; for (const o of placed) delivery[o.delivery] = (delivery[o.delivery] ?? 0) + 1;
   return {
     coverage: { complete: complete(range), previousComplete: previous ? prevOk : null, hiddenOrders: cov.hiddenOrders, visibleFrom: cov.windowStart,
@@ -151,7 +185,8 @@ export function computeCommerce(orders: ExecOrder[], customers: ExecCustomer[], 
     guestOrders: cur.guestOrders,
     series: { unit: b.unit, points: series },
     fragrances: [...frag.values()].sort((a, b2) => b2.netGBP - a.netGBP || b2.quantity - a.quantity).slice(0, 12),
-    discountCodes: [...codes.values()].sort((a, b2) => b2.amountGBP - a.amountGBP).slice(0, 12),
+    discountCodes: [...codes.values()].sort((a, b2) => b2.amountGBP - a.amountGBP).slice(0, 12), estimatedCodeOrders,
+    retention,
     delivery,
     orders: placed.sort((a, b2) => (a.createdAt < b2.createdAt ? 1 : -1)).slice(0, 200).map((o) => ({ name: o.name, createdAt: o.createdAt, day: londonDay(o.createdAt), bucket: keyOf(o.createdAt), customerId: o.customerId,
       netGBP: o.cancelledAt ? 0 : r2(o.subtotal), cancelled: Boolean(o.cancelledAt), delivery: o.delivery })),
@@ -163,6 +198,26 @@ const LEDGER_BY_DAY = `SELECT to_char(created_at AT TIME ZONE 'Europe/London', '
   WHERE (created_at AT TIME ZONE 'Europe/London')::date BETWEEN $1::date AND $2::date GROUP BY 1, 2`;
 const LEDGER_BY_MONTH = `SELECT to_char(created_at AT TIME ZONE 'Europe/London', 'YYYY-MM') k, entry_type t, SUM(points)::text pts FROM ledger_entries
   WHERE (created_at AT TIME ZONE 'Europe/London')::date BETWEEN $1::date AND $2::date GROUP BY 1, 2`;
+const LIABILITY_HISTORY = `
+WITH m AS (SELECT (date_trunc('month', (now() AT TIME ZONE 'Europe/London')) - make_interval(months => g))::date mstart FROM generate_series(0, $1::int - 1) g),
+me AS (SELECT to_char(mstart,'YYYY-MM') AS month, LEAST((((mstart + interval '1 month') AT TIME ZONE 'Europe/London')), now()) as_of FROM m),
+e AS (SELECT e.created_at, e.points, CASE
+   WHEN e.entry_type LIKE 'earn%' THEN CASE WHEN l.rule_version = $2 THEN 'v4' ELSE 'legacy' END
+   WHEN e.entry_type = 'spend' THEN CASE WHEN rd.reward_id LIKE 'v4\\_%' THEN 'v4' ELSE 'legacy' END
+   WHEN e.entry_type = 'clawback' THEN CASE WHEN vo.shopify_order_id IS NOT NULL THEN 'v4' ELSE 'legacy' END
+   ELSE 'legacy' END scheme
+ FROM ledger_entries e LEFT JOIN point_lots l ON l.ledger_entry_id = e.id LEFT JOIN redemptions rd ON rd.id = e.redemption_id
+ LEFT JOIN v4_orders vo ON vo.shopify_order_id::text = e.order_reference::text)
+SELECT me.month, me.as_of::text as_of,
+ (SELECT COALESCE(SUM(points),0) FROM e WHERE scheme='legacy' AND created_at < me.as_of)::text legacy,
+ (SELECT COALESCE(SUM(points),0) FROM e WHERE scheme='v4' AND created_at < me.as_of)::text v4,
+ (SELECT COALESCE(SUM(remaining_points),0) FROM point_lots WHERE rule_version IS DISTINCT FROM $2 AND expires_at IS NOT NULL AND expires_at < me.as_of)::text expired_unconsumed,
+ (SELECT COALESCE(SUM(value_gbp),0) FROM redemptions WHERE created_at < me.as_of AND (created_at AT TIME ZONE 'Europe/London') >= (me.month || '-01')::date)::text vouchers_issued_gbp,
+ (SELECT COALESCE(SUM(target_points),0) FROM v4_orders WHERE paid_at < me.as_of AND (matures_at IS NULL OR matures_at >= me.as_of))::text pending_points,
+ (SELECT COUNT(*) FROM ledger_entries WHERE entry_type='expire')::text expire_entries
+FROM me ORDER BY me.month`;
+const LIVE_POINTS = `SELECT COALESCE(SUM(remaining_points) FILTER (WHERE rule_version IS DISTINCT FROM $1),0)::text legacy, COALESCE(SUM(remaining_points) FILTER (WHERE rule_version = $1),0)::text v4
+ FROM point_lots WHERE remaining_points > 0 AND (expires_at IS NULL OR expires_at > now())`;
 export class PgExecutiveSource {
   constructor(private readonly db: Queryable) {}
   async membership(r: DayRange, unit: "day" | "month"): Promise<MembershipPeriod> {
@@ -179,6 +234,18 @@ export class PgExecutiveSource {
       else if (row.t === "clawback") out.reversed += -p;
     }
     return out;
+  }
+  /** Month-end points by scheme from ledger movements; scheme from the lot an earn created, the reward a spend bought, or the V4 order a clawback reversed.
+   *  Lots that expired keep their unconsumed remainder frozen, which is deducted from the month they expired (only when the ledger records no expiry entries itself). */
+  async liabilityHistory(months: number): Promise<{ points: LiabilityPoint[]; reconciliation: { ledgerLegacy: number; liveLegacy: number; ledgerV4: number; liveV4: number }; expiryInLedger: boolean }> {
+    const r = await this.db.query<Record<string, string>>(LIABILITY_HISTORY, [months, "GB-privilege-4.0"]);
+    const live = await this.db.query<Record<string, string>>(LIVE_POINTS, ["GB-privilege-4.0"]);
+    const expiryInLedger = (r.rows[0]?.expire_entries ?? "0") !== "0";
+    const pts = r.rows.map((x) => { const lp = Math.max(0, Number(x.legacy) - (expiryInLedger ? 0 : Number(x.expired_unconsumed))), vp = Math.max(0, Number(x.v4));
+      return { month: x.month!, asOf: x.as_of!, legacyPoints: lp, v4Points: vp, legacyGBP: { low: r2(lp * 0.05), high: r2(lp * 0.075) }, v4GBP: r2(vp * 0.05),
+        vouchersIssuedGBP: r2(Number(x.vouchers_issued_gbp)), pendingPotentialGBP: r2(Number(x.pending_points) * 0.05) }; });
+    const last = pts[pts.length - 1];
+    return { points: pts, expiryInLedger, reconciliation: { ledgerLegacy: last?.legacyPoints ?? 0, liveLegacy: Number(live.rows[0]?.legacy ?? 0), ledgerV4: last?.v4Points ?? 0, liveV4: Number(live.rows[0]?.v4 ?? 0) } };
   }
   async tiers(): Promise<Array<{ tier: string; count: number }>> {
     const r = await this.db.query<{ tier: string; n: string }>(`SELECT COALESCE(tier,'bronze') tier, COUNT(*)::text n FROM customers WHERE enrolled_at IS NOT NULL GROUP BY 1 ORDER BY 1`);
@@ -201,6 +268,7 @@ export class ExecutiveAnalytics {
     const [mem, memPrev, tiers, liabilities] = await Promise.all([
       this.pg.membership(range, unit), previous ? this.pg.membership(previous, unit) : Promise.resolve(null), this.pg.tiers(), this.reads.liabilities(),
     ]);
+    const liabilityHistory = await this.pg.liabilityHistory(12);
     const commerce = orders && customers ? computeCommerce(orders, customers, range, previous, now) : null;
     return {
       asOf: now.toISOString(), timezone: TZ, currency: "GBP", preset: q.preset, range, previous,
@@ -211,7 +279,7 @@ export class ExecutiveAnalytics {
         reversed: kpi(mem.reversed, memPrev?.reversed ?? null), newMembers: kpi(mem.newMembers, memPrev?.newMembers ?? null),
         series: buckets(range).keys.map((k) => ({ key: k, earned: mem.series[k]?.earned ?? 0, redeemed: mem.series[k]?.redeemed ?? 0 })), tiers,
       },
-      liabilities,
+      liabilities, liabilityHistory,
       definitions: {
         grossSales: "Product value before discounts (order subtotal + discounts). Excludes delivery and tax.",
         netSales: "Gross sales − discounts − refunds. Refunds count on the date Shopify issued them and may include refunded delivery or tax.",
