@@ -22,4 +22,9 @@ describe("order ↔ points reconciliation", () => {
     expect(purchaseCoverage(3, 1)).toMatchObject({ complete: false });
     expect(purchaseCoverage(1, 1)).toMatchObject({ complete: true, note: null });
   });
+  it("flags points clawed back when Shopify records no refund or cancellation", () => {
+    const r = reconcileOrder({ ...base, refunded: 0 }, [{ type: "earn_order", points: 108 }, { type: "clawback", points: -30 }, { type: "clawback", points: -73 }]);
+    expect(r).toMatchObject({ earned: 108, reversed: 103, net: 5, status: "partly_reversed" });
+    expect(r.flags).toContain("points_reversed_without_shopify_refund");
+  });
 });

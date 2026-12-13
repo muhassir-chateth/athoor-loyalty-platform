@@ -13,7 +13,7 @@ export interface OrderFacts {
 export interface LedgerFact { type: string; points: number }
 export type ReconFlag =
   | "refunded_points_not_reversed" | "cancelled_points_not_reversed" | "v4_pending_past_maturity"
-  | "v4_matured_without_verified_delivery" | "points_on_cancelled_order" | "delivery_exception" | "return_open";
+  | "points_reversed_without_shopify_refund" | "v4_matured_without_verified_delivery" | "points_on_cancelled_order" | "delivery_exception" | "return_open";
 
 export interface OrderReconciliation { earned: number; reversed: number; net: number; scheme: "legacy" | "v4" | "none"; status: string; flags: ReconFlag[] }
 
@@ -27,6 +27,7 @@ export function reconcileOrder(o: OrderFacts, ledger: LedgerFact[], now: Date = 
   if (o.cancelledAt && earned - reversed > 0) flags.push("cancelled_points_not_reversed");
   else if (fullyRefunded && earned - reversed > 0) flags.push("refunded_points_not_reversed");
   else if (o.refunded > 0 && earned > 0 && reversed === 0) flags.push("refunded_points_not_reversed");
+  if (reversed > 0 && o.refunded === 0 && !o.cancelledAt) flags.push("points_reversed_without_shopify_refund");
   if (o.v4) {
     if (o.v4.status === "pending" && o.v4.maturesAt && new Date(o.v4.maturesAt) < now) flags.push("v4_pending_past_maturity");
     if (o.v4.status === "matured" && o.delivery !== "delivered_verified") flags.push("v4_matured_without_verified_delivery");
