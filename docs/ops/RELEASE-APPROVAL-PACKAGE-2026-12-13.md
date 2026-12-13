@@ -46,3 +46,13 @@ Cause: production metafield definitions `loyalty.points_balance` / `lifetime_poi
   "redemptionRate": 1, "warnBelowContributionGBP": 5 }
 ```
 Landed cost = per 50 ml bottle, ex-VAT (recoverable import VAT excluded): purchase price + freight + duty + clearance.
+
+## Update 2026-12-13 21:20 UTC — points-display hotfix deployed
+- PR #70 merged by the owner at 20:56 UTC → `main` 1c8297c (tree identical to the reviewed hotfix; 3 files).
+- Production Render auto-deploy is **Off** (setting: autoDeployTrigger Off). Kiro triggered "Deploy latest commit" for 1c8297c only (no setting changed); live at ~21:12 UTC.
+- After deploy: health ok, `metafieldCache.failuresSinceBoot` 0, no overdue jobs, backup fresh; smoke: console 404, admin 404, forged webhook 401; ledger unchanged (33 / 1,793; customers 29; migrations 23).
+- Repair timing: recurring jobs run when 24 h have passed since the last run (due-work scheduler), not at 03:00. `reconcileCaches` last ran 13 Dec 15:59 UTC → due from ~16:00 UTC 14 Dec. A read-only check runs on the Mac at 16:45 and 18:30 UTC → `athoor-suite-tools/post-reconcile-20261213.log`.
+- Release branch merged with main (ca2002e): Gate 6 is a fast-forward.
+
+## Gate 6 mechanics (corrected)
+Pushing to `main` is blocked for Kiro by design. Gate 6 = owner merges a PR `console/phase1 → main` (after Gate 5), then Kiro runs "Deploy latest commit" for exactly that commit, then the smoke and sync checks. Because auto-deploy is off, a merge alone never deploys, so the migrations-before-code order is safe.
