@@ -134,7 +134,9 @@
     { id: "customers", t: "Customers", i: "customers", roles: ["owner", "manager", "support"] },
     { id: "liabilities", t: "Liabilities", i: "liabilities", roles: ["owner", "manager"] },
     { id: "analytics", t: "Analytics", i: "analytics", roles: ["owner", "manager"] },
+    { id: "operations", t: "Operations", i: "reward", roles: ["owner", "manager", "support"] },
     { id: "audit", t: "Audit history", i: "audit", roles: ["owner", "manager"] },
+    { id: "staff", t: "Staff", i: "staff", roles: ["owner"] },
   ];
   async function enterConsole() {
     if (jwtClaims(S.access).aal !== "aal2") return mfaStep();
@@ -149,7 +151,7 @@
     if (!S.me) return;
     const [path, qs] = location.hash.slice(2).split("?"); const [sec, arg] = path.split("/");
     for (const a of $("nav").querySelectorAll("a")) { a.removeAttribute("aria-current"); if (a.dataset.s === (sec === "customer" ? "customers" : sec)) a.setAttribute("aria-current", "page"); }
-    const run = { overview: () => overviewView(new URLSearchParams(qs || "")), customers: () => customersView(new URLSearchParams(qs || "")), customer: () => customerView(decodeURIComponent(arg || ""), new URLSearchParams(qs || "")), liabilities: liabilitiesView, analytics: () => analyticsView(new URLSearchParams(qs || "")), audit: auditView }[sec] || (() => overviewView(new URLSearchParams()));
+    const run = { overview: () => overviewView(new URLSearchParams(qs || "")), customers: () => customersView(new URLSearchParams(qs || "")), customer: () => customerView(decodeURIComponent(arg || ""), new URLSearchParams(qs || "")), liabilities: liabilitiesView, analytics: () => analyticsView(new URLSearchParams(qs || "")), audit: auditView, staff: staffView, operations: operationsView }[sec] || (() => overviewView(new URLSearchParams()));
     render(h("p", { class: "muted center pad" }, "Loading…"));
     Promise.resolve(run()).catch((e) => { if (e.message !== "unauthorised") render(h("h1", {}, "Unable to load"), h("p", { class: "err" }, e.message)); });
   }
@@ -323,6 +325,110 @@
       c ? retentionSection(c) : null, liabilityTrend(d.liabilityHistory),
       DEF(d));
   }
+  // ---------- Increment 5: staff operations ----------
+  const ntxt = (v) => (has(v) ? Number(v).toLocaleString("en-GB") : "unavailable");
+  const can = (...roles) => Boolean(S.me && roles.includes(S.me.role));
+  const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+  async function apiPost(path, body, key) {
+    if (S.expiresAt - Date.now() < 60_000) await refreshSession();
+    const res = await fetch("/v1/admin" + path, { method: "POST", cache: "no-store", headers: { authorization: "Bearer " + S.access, "content-type": "application/json", accept: "application/json", "idempotency-key": key }, body: JSON.stringify(body || {}) });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) { signOut("Your session ended. Please sign in again."); throw new Error("unauthorised"); }
+    if (!res.ok) { const e = new Error(data.message || (res.status === 403 ? "Your role does not permit this action." : "The action could not be completed (" + res.status + ").")); e.code = data.error; throw e; }
+    return data;
+  }
+  /** Confirmation dialog. One Idempotency-Key per opening: a double submit replays the first result. */
+  function actionDialog({ title, intro, fields = [], confirm = "Confirm", danger = false, typed = null, submit }) {
+    const key = newKey(); let dupOk = false;
+    const err = h("p", { class: "err", role: "alert" });
+    const inputs = fields.map((f) => { const id = "f_" + f.name + "_" + key.slice(0, 6);
+      const el = f.type === "select" ? h("select", { id, name: f.name, required: true }, f.options.map(([v, l]) => h("option", { value: v, selected: v === f.value }, l)))
+        : f.type === "textarea" ? h("textarea", { id, name: f.name, required: true, minlength: f.min || 3, maxlength: f.max || 500, rows: 3 })
+        : h("input", { id, name: f.name, type: f.type || "text", required: f.required !== false, inputmode: f.inputmode || null, value: f.value ?? "", step: f.step || null, autocomplete: "off" });
+      return h("div", { class: "fld" }, h("label", { for: id }, f.label), el, f.hint ? h("p", { class: "small muted" }, f.hint) : null); });
+    const btn = h("button", { class: "btn" + (danger ? " danger" : ""), type: "submit" }, confirm);
+    const typedIn = typed ? h("input", { name: "__typed", autocomplete: "off", spellcheck: "false", "aria-label": "Type " + typed + " to confirm" }) : null;
+    if (typedIn) { btn.disabled = true; typedIn.addEventListener("input", () => { btn.disabled = typedIn.value !== typed; }); }
+    const form = h("form", { class: "dlg-body", novalidate: false }, h("h2", {}, title), intro ? h("div", { class: "dlg-intro" }, intro) : null, inputs,
+      typed ? h("div", { class: "fld" }, h("label", {}, "Type ", h("span", { class: "mono" }, typed), " to confirm"), typedIn) : null, err,
+      h("div", { class: "dlg-actions" }, h("button", { class: "btn2", type: "button", onclick: () => dlg.close() }, "Cancel"), btn));
+    const dlg = h("dialog", { class: "dlg", "aria-label": title }, form);
+    form.addEventListener("submit", async (e) => { e.preventDefault(); const fd = Object.fromEntries(new FormData(form)); delete fd.__typed; btn.disabled = true; err.textContent = "";
+      try { await submit(fd, key, dupOk); dlg.close(); say(title + " — done."); }
+      catch (x) { if (x.message === "unauthorised") return; if (x.code === "possible_duplicate") { dupOk = true; err.textContent = x.message + " Select " + confirm + " again to proceed."; } else err.textContent = x.message; btn.disabled = false; } });
+    dlg.addEventListener("close", () => dlg.remove()); document.body.append(dlg); dlg.showModal(); (form.querySelector("input,select,textarea") || btn).focus();
+  }
+  const reloadFresh = () => { const [p, q] = location.hash.split("?"); const qs = new URLSearchParams(q || ""); qs.set("fresh", "1"); location.hash = p + "?" + qs; if (location.hash === p + "?" + qs) route(); };
+  function profileActions(c, key) {
+    const out = [];
+    if (c.loyaltyId && can("owner", "manager")) {
+      out.push(h("button", { class: "btn2", type: "button", onclick: () => actionDialog({ title: "Adjust points", intro: "Signed change to " + (c.personal.name || "this customer") + "’s balance (available " + ntxt(c.points ? c.points.available : null) + "). Recorded permanently in the ledger and audit history.",
+        fields: [{ name: "points", label: "Points (e.g. 50 or −50)", type: "number", step: 1, inputmode: "numeric" }, { name: "reason", label: "Reason (required)", type: "textarea" }], confirm: "Post adjustment",
+        submit: async (fd, k, dup) => { const n = Number(fd.points); if (!Number.isInteger(n) || n === 0) throw new Error("Enter a whole, non-zero number of points."); await apiPost("/adjustments", { customerId: c.loyaltyId, points: n, reason: fd.reason, confirmDuplicate: dup }, k); reloadFresh(); } }) }, icon("points"), "Adjust points"));
+      out.push(h("button", { class: "btn2", type: "button", onclick: () => actionDialog({ title: "Manual credit", intro: "For actions Shopify cannot verify (for example an Instagram follow). Points are added once; the action is recorded.",
+        fields: [{ name: "action", label: "Action", type: "select", options: [["instagram_follow", "Instagram follow"], ["social_share", "Social share"], ["in_store_event_attendance", "In-store event"], ["offline_action", "Other offline action"]] }, { name: "points", label: "Points", type: "number", step: 1, inputmode: "numeric" }, { name: "reason", label: "Reason (required)", type: "textarea" }], confirm: "Credit points",
+        submit: async (fd, k, dup) => { const n = Number(fd.points); if (!Number.isInteger(n) || n <= 0) throw new Error("Enter a whole number of points above zero."); await apiPost("/credits", { customerId: c.loyaltyId, points: n, action: fd.action, reason: fd.reason, confirmDuplicate: dup }, k); reloadFresh(); } }) }, icon("reward"), "Credit"));
+    }
+    if (can("owner") && c.status !== "anonymised") out.push(h("button", { class: "btn2 danger", type: "button", onclick: () => eraseFlow(key) }, "Erase customer"));
+    return out;
+  }
+  async function eraseFlow(key) {
+    let p; try { p = await api("/console/c360/" + encodeURIComponent(key) + "/erasure"); } catch (e) { say(e.message); return; }
+    const sh = p.shopify, L = p.loyalty, R = p.retained;
+    const lines = [h("p", {}, "This permanently removes personal data. It cannot be undone."),
+      h("ul", { class: "notes" },
+        h("li", {}, sh ? (sh.method === "customerDelete" ? "Shopify: customer deleted (no orders, so Shopify allows deletion)." : sh.method === "customerRequestDataErasure" ? "Shopify: has " + sh.numberOfOrders + " order(s). Shopify only allows a data-erasure request, which this app is not yet permitted to send. Nothing will be changed." : "Shopify: not found (already deleted).") : "Shopify: unavailable."),
+        h("li", {}, L ? "Loyalty: personal data removed from " + Object.entries(L.deleted).filter(([, n]) => n).map(([t, n]) => t.replace(/_/g, " ") + " (" + n + ")").join(", ") + (L.emailRedacted ? "; email anonymised." : ".") : "Loyalty: no membership record."),
+        h("li", {}, "Retained by law and for audit: " + ntxt(R.ledgerEntries) + " ledger entries (balance " + ntxt(R.pointsBalance) + " points), " + ntxt(R.issuedVouchers) + " issued voucher(s), audit history and erasure requests."))];
+    const blocked = sh && sh.method === "customerRequestDataErasure";
+    actionDialog({ title: "Erase customer", intro: lines, danger: true, typed: blocked ? null : p.confirmPhrase, confirm: blocked ? "Close" : "Erase permanently",
+      submit: async (_fd, k) => { if (blocked) return; await apiPost("/console/c360/" + encodeURIComponent(key) + "/erasure", { confirm: p.confirmPhrase }, k); location.hash = "#/customers?fresh=1"; } });
+  }
+  function deliveryConfirm(c, key) {
+    if (!can("owner", "manager")) return null;
+    const open = c.purchases.orders.filter((o) => o.v4 && !o.v4.deliveredAt && o.delivery !== "delivered_verified" && !o.cancelledAt);
+    if (!open.length) return null;
+    return h("div", { class: "panel section" }, h("h3", {}, "Confirm delivery"), h("p", { class: "small muted" }, "Only when delivery is verified outside the carrier feed (for example a signed receipt). V4 points still mature 30 days after the delivery date."),
+      h("div", { class: "rowacts" }, open.map((o) => h("button", { class: "btn2", type: "button", onclick: () => actionDialog({ title: "Confirm delivery · " + o.name, intro: "Recorded with your name and the note below.",
+        fields: [{ name: "deliveredAt", label: "Delivered on", type: "date", value: new Date().toISOString().slice(0, 10) }, { name: "note", label: "Evidence (required)", type: "textarea" }], confirm: "Confirm delivery",
+        submit: async (fd, k, dup) => { if (!fd.deliveredAt) throw new Error("Choose the delivery date."); await apiPost("/v4/orders/" + encodeURIComponent(o.id) + "/delivered", { deliveredAt: new Date(fd.deliveredAt + "T12:00:00Z").toISOString(), note: fd.note }, k); reloadFresh(); } }) }, icon("delivery"), o.name))));
+  }
+  const ROLE_LBL = { owner: "Owner", manager: "Manager", support: "Support" };
+  async function staffView() {
+    const d = await api("/console/staff");
+    const role = (s) => h("span", { class: "chip " + (s.role === "owner" ? "gold" : s.role === "manager" ? "info" : "ghost") }, ROLE_LBL[s.role]);
+    const acts = (s) => h("div", { class: "rowacts" },
+      s.id === S.me.staffId ? h("span", { class: "muted small" }, "You") : [
+        s.active ? h("button", { class: "btn2 sm", type: "button", onclick: (e) => { e.stopPropagation(); actionDialog({ title: "Change role · " + s.displayName, intro: "Takes effect on their next request. Permissions are enforced by the server.",
+          fields: [{ name: "role", label: "Role", type: "select", value: s.role, options: [["owner", "Owner"], ["manager", "Manager"], ["support", "Support"]] }], confirm: "Change role", submit: async (fd, k) => { await apiPost("/console/staff/" + s.id, { role: fd.role }, k); route(); } }); } }, "Role") : null,
+        h("button", { class: "btn2 sm" + (s.active ? " danger" : ""), type: "button", onclick: (e) => { e.stopPropagation(); actionDialog({ title: (s.active ? "Deactivate " : "Reactivate ") + s.displayName, danger: s.active, typed: s.active ? "DEACTIVATE" : null,
+          intro: s.active ? "Access ends immediately: their next request is refused, even with a valid session. Their audit history is kept." : "They regain access at their next sign-in. Two-step verification is still required.",
+          confirm: s.active ? "Deactivate" : "Reactivate", submit: async (_fd, k) => { await apiPost("/console/staff/" + s.id, { active: !s.active }, k); route(); } }); } }, s.active ? "Deactivate" : "Reactivate")]);
+    render(head("Staff", h("button", { class: "btn2", type: "button", onclick: () => actionDialog({ title: "Add staff member",
+        intro: "First invite the email in Supabase Auth (Authentication → Users). They set a password and must enrol an authenticator app at first sign-in.",
+        fields: [{ name: "email", label: "Email", type: "email" }, { name: "displayName", label: "Name" }, { name: "role", label: "Role", type: "select", value: "support", options: [["support", "Support"], ["manager", "Manager"], ["owner", "Owner"]] }], confirm: "Add staff member",
+        submit: async (fd, k) => { await apiPost("/console/staff", fd, k); route(); } }) }, icon("staff"), "Add staff")),
+      h("p", { class: "ctx muted small" }, "Owner-only. Roles: Owner (everything), Manager (operations, analytics, no staff or erasure), Support (customer service; personal data masked)."),
+      table([{ t: "Name", v: (s) => h("div", { class: "who2" }, h("b", {}, s.displayName), h("span", {}, s.email)) }, { t: "Role", v: role },
+        { t: "Two-step", v: (s) => (s.mfa === null ? h("span", { class: "unavail" }, "Unknown") : s.mfa ? h("span", { class: "chip ok" }, "Enrolled") : h("span", { class: "chip warn" }, "Not enrolled")) },
+        { t: "Status", v: (s) => h("span", { class: "chip " + (s.active ? "ok" : "ghost") }, s.active ? "Active" : "Inactive") }, { t: "Last sign-in", sm: 1, v: (s) => date(s.lastSignInAt) }, { t: "Actions", v: acts }], d.staff, null, { empty: "No staff yet." }));
+  }
+  async function operationsView() {
+    const b = await api("/benefit-requests"); let f = null; if (can("owner", "manager")) { try { f = await api("/fraud-review"); } catch { f = null; } }
+    const NEXT = { requested: ["confirmed", "declined", "cancelled"], confirmed: ["fulfilled", "cancelled"] };
+    const LBL = { confirmed: "Confirm", fulfilled: "Mark fulfilled", declined: "Decline", cancelled: "Cancel" };
+    const st = (s) => h("span", { class: "chip " + ({ requested: "warn", confirmed: "info", fulfilled: "ok", declined: "bad", cancelled: "ghost" }[s] || "ghost") }, s);
+    const acts = (r) => h("div", { class: "rowacts" }, (NEXT[r.status] || []).map((to) => h("button", { class: "btn2 sm" + (to === "declined" || to === "cancelled" ? " danger" : ""), type: "button", onclick: () => actionDialog({ title: LBL[to] + " · " + r.benefitName,
+      intro: "Request from customer " + r.customerId.slice(0, 8) + "… made " + day(r.requestedAt) + ". The change is recorded in the audit history.", fields: [{ name: "reason", label: "Note (optional)", type: "text", required: false }], confirm: LBL[to], danger: to === "declined" || to === "cancelled",
+      submit: async (fd, k, dup) => { await apiPost("/benefit-requests/" + r.id + "/transition", { status: to, ...(fd.reason ? { reason: fd.reason } : {}), confirmDuplicate: dup }, k); route(); } }) }, LBL[to])));
+    const cols = [{ t: "Benefit", v: (r) => r.benefitName }, { t: "Status", v: (r) => st(r.status) }, { t: "Requested", v: (r) => day(r.requestedAt) }, { t: "Customer", sm: 1, v: (r) => h("span", { class: "mono" }, r.customerId.slice(0, 8) + "…") }];
+    render(head("Operations"),
+      h("div", { class: "section" }, h("h2", {}, "Benefit requests · open"), table([...cols, { t: "Actions", v: acts }], b.open, null, { empty: "No open requests." })),
+      h("div", { class: "section" }, h("h2", {}, "Benefit requests · closed"), table([...cols, { t: "Closed", sm: 1, v: (r) => day(r.statusChangedAt) }], b.closed.slice(0, 50), null, { empty: "No closed requests." })),
+      f ? h("div", { class: "section" }, h("h2", {}, "Referral & reward review"), h("p", { class: "small muted" }, "Read-only review of staged referral rewards and redemptions. Reverse a reward with a signed points adjustment on the customer’s profile."),
+        h("div", { class: "cols" }, table([{ t: "Referral", v: (x) => h("span", { class: "mono" }, x.id.slice(0, 8)) }, { t: "Status", v: (x) => x.status.replace(/_/g, " ") }, { t: "Points", n: 1, v: (x) => int(x.amount) }, { t: "When", sm: 1, v: (x) => day(x.timestamp) }], f.referrals, (x) => { location.hash = "#/customer/l:" + x.customerId; }, { empty: "No referrals." }),
+          table([{ t: "Reward", v: (x) => x.rewardId.replace(/_/g, " ") }, { t: "Status", v: (x) => x.status }, { t: "Points", n: 1, v: (x) => int(x.amount) }, { t: "When", sm: 1, v: (x) => day(x.timestamp) }], f.redemptions, (x) => { location.hash = "#/customer/l:" + x.customerId; }, { empty: "No redemptions." }))) : null);
+  }
   function auditTable(rows) {
     return table([{ t: "When", v: (r) => date(r.at) }, { t: "Action", v: (r) => r.type.replace(/_/g, " ") }, { t: "By", v: (r) => r.actorName || r.actor }, { t: "Customer", sm: 1, v: (r) => (r.customerId ? r.customerId.slice(0, 8) + "…" : "—") }], rows, null, { empty: "No staff actions recorded yet." });
   }
@@ -425,7 +531,7 @@
           { t: "Carrier & tracking", sm: 1, v: (o) => (o.fulfillments.flatMap((f) => f.tracking).length ? o.fulfillments.flatMap((f) => f.tracking).map((t) => h("div", {}, t.company || "Carrier", " ", t.url && /^https:\/\//.test(t.url) ? h("a", { href: t.url, target: "_blank", rel: "noopener noreferrer" }, t.number || "track") : t.number || "")) : "—") },
           { t: "Verified delivery", v: (o) => (o.deliveryVerifiedBy ? h("span", {}, day(o.fulfillments.find((f) => f.deliveredAt)?.deliveredAt || o.v4?.deliveredAt), h("br"), h("span", { class: "muted small" }, o.deliveryVerifiedBy === "carrier" ? "carrier" : "staff confirmed")) : "—") },
           { t: "Return", sm: 1, v: (o) => (o.returns === null ? h("span", { class: "unavail" }, "Unavailable") : o.returns.length ? o.returns.map((r) => r.status.toLowerCase()).join(", ") : "—") },
-          { t: "Points mature", sm: 1, v: (o) => (o.v4 ? (o.v4.status === "matured" ? "Matured" : o.v4.maturesAt ? day(o.v4.maturesAt) : "After verified delivery") : "—") }], c.purchases.orders, null, { empty: "No orders to show." }),
+          { t: "Points mature", sm: 1, v: (o) => (o.v4 ? (o.v4.status === "matured" ? "Matured" : o.v4.maturesAt ? day(o.v4.maturesAt) : "After verified delivery") : "—") }], c.purchases.orders, null, { empty: "No orders to show." }), deliveryConfirm(c, key),
         h("div", { class: "section" }, h("h2", {}, "Delivery Privilege"), privilegePanel(c.deliveryPrivilege, shopOk))],
       rewards: () => [h("h2", {}, "Rewards"), table([{ t: "Reward", v: (r) => h("span", {}, r.rewardId.replace(/_/g, " "), " ", h("span", { class: "chip" + (r.scheme === "v4" ? " gold" : "") }, r.scheme)) }, { t: "Value", n: 1, v: (r) => gbp(r.valueGBP) }, { t: "Points", n: 1, v: (r) => int(r.pointsSpent) },
           { t: "Status", v: (r) => h("span", { class: "chip " + (r.usage === "used_verified" ? "ok" : r.usage === "failed" ? "bad" : "warn") }, r.usage === "used_verified" ? "Used on " + r.usedOn : r.usage === "issued_usage_not_verified" ? "Issued · use not verified" : r.usage) }, { t: "Code", sm: 1, v: (r) => h("span", { class: "mono" }, r.code || "—") }, { t: "Issued", sm: 1, v: (r) => day(r.createdAt) }], c.rewards.vouchers, null, { empty: "No rewards issued." }),
@@ -453,7 +559,7 @@
         h("dt", {}, "Refunded on source"), h("dd", {}, dp.refunded_gbp ? gbp(Number(dp.refunded_gbp)) : "—"), dp.revoked_reason ? [h("dt", {}, "Revoked"), h("dd", {}, v("revoked_reason"))] : null));
     }
     render(h("div", { class: "head" }, h("a", { href: "#/customers", class: "btn2" }, icon("back"), "Customers"),
-      h("div", { class: "meta" }, shopOk ? h("span", {}, "Shopify refreshed " + date(c.sources.shopify.refreshedAt)) : h("span", { class: "chip warn" }, "Shopify unavailable"), h("button", { class: "btn2", type: "button", onclick: () => { location.hash = "#/customer/" + encodeURIComponent(key) + "?fresh=1"; } }, icon("refresh"), "Refresh"))),
+      h("div", { class: "meta" }, shopOk ? h("span", {}, "Shopify refreshed " + date(c.sources.shopify.refreshedAt)) : h("span", { class: "chip warn" }, "Shopify unavailable"), h("button", { class: "btn2", type: "button", onclick: () => { location.hash = "#/customer/" + encodeURIComponent(key) + "?fresh=1"; } }, icon("refresh"), "Refresh"), profileActions(c, key))),
       hero, tabBar, body);
     paint();
   }

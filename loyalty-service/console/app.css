@@ -199,3 +199,17 @@ form.auth h1{font-size:26px;margin:8px 0 6px}form.auth .eyebrow{color:var(--gold
 form.auth input{min-height:46px;font-size:15px}form.auth input[name=code]{letter-spacing:.4em;text-align:center;font-variant-numeric:tabular-nums}
 .btn{min-height:46px;transition:background .15s}.btn:hover{background:#2c2822}
 @media(max-width:480px){form.auth{padding:28px 22px 24px;border-radius:16px}}
+
+/* Increment 5 — operations: dialogs, row actions, destructive emphasis */
+dialog.dlg{border:0;padding:0;border-radius:18px;width:min(460px,calc(100vw - 24px));background:var(--paper);color:var(--ink);box-shadow:0 30px 60px -20px rgba(27,25,22,.35)}
+dialog.dlg::backdrop{background:rgba(27,25,22,.42);backdrop-filter:blur(2px)}
+.dlg-body{padding:24px 24px 20px;max-height:min(80vh,720px);overflow:auto}.dlg-body h2{font-size:20px;margin:0 0 8px}
+.dlg-intro{font-size:12.8px;color:var(--ink2);line-height:1.55}.dlg-intro .notes{color:var(--ink2)}
+.fld{margin-top:12px}.fld label{margin:0 0 6px}textarea{width:100%;padding:10px 12px;border:1px solid #ddd3c3;border-radius:9px;font:inherit;background:#fffdf8;color:var(--ink);resize:vertical}
+.fld select{width:100%;min-height:44px}
+.dlg-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;align-items:center}.dlg-actions .btn{width:auto;margin:0;padding:0 18px}.dlg-actions .btn2{min-height:46px}
+.btn.danger{background:var(--bad)}.btn.danger:hover{background:#7f2f2a}.btn:disabled{cursor:not-allowed}
+.btn2.danger{color:var(--bad);border-color:#ecc9c4}.btn2.danger:hover{background:#fbf1ef;border-color:var(--bad)}
+.rowacts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.btn2.sm{min-height:32px;padding:0 10px;font-size:12px}
+@media(pointer:coarse),(max-width:900px){.btn2.sm{min-height:44px}}
+@media(max-width:640px){.dlg-actions{flex-direction:column-reverse;align-items:stretch}.dlg-actions .btn,.dlg-actions .btn2{width:100%;justify-content:center}.wrap.stackable td .rowacts{justify-content:flex-end}}

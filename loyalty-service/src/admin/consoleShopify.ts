@@ -161,6 +161,19 @@ export class ShopifyCustomerReader {
       return out;
     });
   }
+  /** Shopify's own deletability rule: only customers with no orders can be deleted (canDelete). */
+  async canDelete(shopifyId: string): Promise<{ exists: boolean; canDelete: boolean; numberOfOrders: number | null }> {
+    if (!/^\d{1,20}$/.test(shopifyId)) return { exists: false, canDelete: false, numberOfOrders: null };
+    const r: any = await this.gql.request(`query($id: ID!) { customer(id: $id) { id canDelete numberOfOrders } }`, { id: `gid://shopify/Customer/${shopifyId}` });
+    return r.customer ? { exists: true, canDelete: Boolean(r.customer.canDelete), numberOfOrders: Number(r.customer.numberOfOrders ?? 0) } : { exists: false, canDelete: false, numberOfOrders: null };
+  }
+  /** Shopify customerDelete (write_customers). Clears cached reads so every screen reflects it at once. */
+  async deleteCustomer(shopifyId: string): Promise<{ deleted: boolean; errors: string[] }> {
+    const r: any = await this.gql.request(`mutation($id: ID!) { customerDelete(input: { id: $id }) { deletedCustomerId userErrors { field message } } }`, { id: `gid://shopify/Customer/${shopifyId}` });
+    const errors = (r.customerDelete?.userErrors ?? []).map((e: any) => String(e.message));
+    this.cache.clear();
+    return { deleted: Boolean(r.customerDelete?.deletedCustomerId) && errors.length === 0, errors };
+  }
   /** Order number (e.g. "#1013" or "1013") → Shopify customer id, or null. */
   async customerIdForOrder(orderName: string): Promise<string | null> {
     const name = orderName.startsWith("#") ? orderName : `#${orderName}`;

@@ -50,7 +50,7 @@ function makeFakeDb(): { db: Queryable; inserts: Captured[] } {
 }
 
 describe("AUDIT_OPERATION_TYPES covers the Req 10.9 operations plus benefit_request", () => {
-  it("declares adjustment, manual_credit, migration, reconciliation, benefit_request, customer_redaction", () => {
+  it("declares adjustment, manual_credit, migration, reconciliation, benefit_request, customer_redaction, staff_change", () => {
     // The first four are Req 10.9's own list; `benefit_request` was added by
     // task 41 so an operator advancing a benefit request's lifecycle is
     // attributable. `customer_redaction` was added by task 15.3 so the
@@ -65,6 +65,7 @@ describe("AUDIT_OPERATION_TYPES covers the Req 10.9 operations plus benefit_requ
       "reconciliation",
       "benefit_request",
       "customer_redaction",
+      "staff_change", // Increment 5: staff management is accountable
     ]);
   });
 });

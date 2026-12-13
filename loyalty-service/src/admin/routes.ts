@@ -139,6 +139,8 @@ export interface AdminRouterOptions {
   /** Customer 360 (Increment 1): Shopify + ledger merged, read-only. */
   customer360?: Customer360;
   executive?: import("./executive.js").ExecutiveAnalytics;
+  /** Increment 5: staff management, operation guard, Owner erasure. */
+  staffOps?: { admin: import("./staffOps.js").PgStaffAdmin; guard: import("./staffOps.js").OperationGuard; erasure: import("./staffOps.js").CustomerErasure };
 }
 
 /** Request body for POST /v1/admin/benefit-requests/:id/transition (task 41). */
@@ -211,6 +213,59 @@ function sendValidationError(reply: FastifyReply, error: z.ZodError): FastifyRep
 export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions = {}): Promise<void> {
   // Deny any admin tool access without an authenticated admin role (Req 10.1).
   registerAdminAuth(app, { authenticator: opts.adminAuthenticator });
+  const ops = opts.staffOps;
+  if (ops) {
+    // Operational POSTs from staff sessions require an Idempotency-Key: a repeat replays the stored result,
+    // a concurrent repeat is refused, and an identical action inside two minutes needs explicit confirmation.
+    const GUARDED: Record<string, (b: any, p: any) => string | null> = {
+      "/v1/admin/adjustments": (b) => `adj:${b?.customerId}:${b?.points}:${String(b?.reason ?? "").trim().toLowerCase()}`,
+      "/v1/admin/credits": (b) => `cred:${b?.customerId}:${b?.points}:${b?.action}`,
+      "/v1/admin/v4/orders/:orderId/delivered": (_b, p) => `dlv:${p?.orderId}`,
+      "/v1/admin/benefit-requests/:id/transition": (b, p) => `ben:${p?.id}:${b?.status}`,
+      "/v1/admin/console/staff": () => null, "/v1/admin/console/staff/:id": () => null, "/v1/admin/console/c360/:key/erasure": () => null,
+    };
+    app.addHook("preHandler", async (req, reply) => {
+      const route = req.routeOptions?.url ?? ""; const fpOf = GUARDED[route];
+      if (req.method !== "POST" || !fpOf || reply.sent) return;
+      const ctx = req.adminCtx as AdminCtx | undefined; if (!ctx) return;
+      const key = req.headers["idempotency-key"];
+      if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{8,128}$/.test(key)) {
+        if (ctx.via === "staff") return reply.code(428).send({ error: "idempotency_key_required", message: "An Idempotency-Key header is required for this action." });
+        return; // break-glass scripts keep their existing contract
+      }
+      const fp = fpOf(req.body, req.params); const confirmDup = Boolean((req.body as any)?.confirmDuplicate);
+      try {
+        const g = await ops.guard.begin(ctx.staffId ?? ctx.adminUserId, key, fp ? `${ctx.staffId ?? ctx.adminUserId}:${fp}` : null, confirmDup);
+        if ("replay" in g) { reply.header("idempotent-replay", "true").header("content-type", g.replay.contentType); return reply.code(g.replay.statusCode).send(g.replay.payload); }
+        (req as any).opGuard = { token: g.token, fp: fp ? `${ctx.staffId ?? ctx.adminUserId}:${fp}` : null };
+      } catch (e) { const err = e as { code?: string; message: string; status?: number }; return reply.code(err.status ?? 409).send({ error: err.code ?? "conflict", message: err.message }); }
+    });
+    app.addHook("onSend", async (req, reply, payload) => {
+      const g = (req as any).opGuard; if (!g) return payload;
+      await ops.guard.finish(g.token, g.fp, { statusCode: reply.statusCode, payload: typeof payload === "string" ? payload : JSON.stringify(payload ?? ""), contentType: String(reply.getHeader("content-type") ?? "application/json") });
+      return payload;
+    });
+    app.addHook("onError", async (req) => { const g = (req as any).opGuard; if (g) ops.guard.release(g.token); });
+    const sendErr = (reply: FastifyReply, e: unknown) => { const err = e as { code?: string; message: string; status?: number }; if (!err.code) throw e; return reply.code(err.status ?? 409).send({ error: err.code, message: err.message }); };
+    const actor = (req: FastifyRequest) => { const c = req.adminCtx as AdminCtx; return { adminUserId: c.adminUserId, staffId: c.staffId ?? null }; };
+    const roleEnum = z.enum(["owner", "manager", "support"]);
+    app.get("/console/staff", async (_req, reply) => { reply.header("cache-control", "no-store"); return { staff: await ops.admin.list() }; });
+    app.post("/console/staff", async (req, reply) => {
+      const b = z.object({ email: z.string().email().max(254), displayName: z.string().trim().min(2).max(80), role: roleEnum }).safeParse(req.body);
+      if (!b.success) return sendValidationError(reply, b.error);
+      try { return reply.code(201).send({ staff: await ops.admin.add(b.data, actor(req)) }); } catch (e) { return sendErr(reply, e); }
+    });
+    app.post("/console/staff/:id", async (req, reply) => {
+      const pid = z.string().uuid().safeParse((req.params as any).id); const b = z.object({ active: z.boolean().optional(), role: roleEnum.optional(), confirmDuplicate: z.boolean().optional() }).refine((v) => v.active !== undefined || v.role !== undefined, { message: "active or role is required" }).safeParse(req.body);
+      if (!pid.success) return reply.code(400).send({ error: "invalid_request" }); if (!b.success) return sendValidationError(reply, b.error);
+      try { return { staff: await ops.admin.update(pid.data, { active: b.data.active, role: b.data.role }, actor(req)) }; } catch (e) { return sendErr(reply, e); }
+    });
+    app.get("/console/c360/:key/erasure", async (req, reply) => { reply.header("cache-control", "no-store"); try { return await ops.erasure.preview(String((req.params as any).key)); } catch (e) { return sendErr(reply, e); } });
+    app.post("/console/c360/:key/erasure", async (req, reply) => {
+      const b = z.object({ confirm: z.string().max(80) }).safeParse(req.body); if (!b.success) return sendValidationError(reply, b.error);
+      try { return await ops.erasure.execute(String((req.params as any).key), b.data.confirm, actor(req).adminUserId); } catch (e) { return sendErr(reply, e); }
+    });
+  }
 
   // GET /v1/admin/me — who is signed in and with which role (console bootstrap).
   app.get("/me", async (req) => {

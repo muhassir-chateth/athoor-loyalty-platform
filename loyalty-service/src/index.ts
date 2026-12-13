@@ -26,6 +26,7 @@ import { CompositeAdminAuthenticator, HttpJwksSource, PgStaffDirectory, Supabase
 import { PgConsoleReadSource } from "./admin/consoleReads.js";
 import { Customer360, PgCustomer360Source } from "./admin/customer360.js";
 import { ExecutiveAnalytics, PgExecutiveSource } from "./admin/executive.js";
+import { CustomerErasure, OperationGuard, PgStaffAdmin, pgTransactor } from "./admin/staffOps.js";
 import { ShopifyCustomerReader } from "./admin/consoleShopify.js";
 import { LedgerAdminAdjustmentService } from "./admin/adjustmentService.js";
 import { PgAdminCustomerLedgerSource } from "./admin/customerView.js";
@@ -548,6 +549,8 @@ async function main(): Promise<void> {
         )
       : undefined,
     // Increment 3: executive analytics share the same Shopify reader (one 60 s cache, no extra client).
+    // Increment 5: Owner staff management, idempotent/duplicate-guarded operations, Owner erasure (reuses audit, idempotency, redaction).
+    staffOps: config.staffConsole.enabled ? { admin: new PgStaffAdmin(pool, auditRecorder), guard: new OperationGuard(new PgIdempotencyStore(pool)), erasure: new CustomerErasure(pool, pgTransactor(pool as any), consoleShopifyReader) } : undefined,
     executive: config.staffConsole.enabled ? new ExecutiveAnalytics(consoleShopifyReader, new PgExecutiveSource(pool), new PgConsoleReadSource(pool)) : undefined,
     consoleStatic: config.staffConsole.enabled
       ? { supabaseUrl: config.staffConsole.supabaseUrl!, supabaseAnonKey: config.staffConsole.supabaseAnonKey!, environmentLabel: config.shopify.shopDomain.includes("staging") ? "Staging" : "Live" }

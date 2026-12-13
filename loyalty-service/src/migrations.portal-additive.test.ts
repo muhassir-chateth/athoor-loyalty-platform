@@ -605,6 +605,7 @@ const PRIVILEGE_V4_MIGRATIONS: readonly string[] = [
  */
 const CONSOLE_MIGRATIONS: readonly string[] = [
   "1788000000000_staff-members.ts",
+  "1789000000000_audit-staff-change.ts",
 ];
 
 let portalFilenames: string[];
@@ -1392,7 +1393,7 @@ describe("constraint-widening migrations widen, and only widen", () => {
     // either a value the code writes that the CHECK rejects, or a value the CHECK
     // allows that nothing can produce.
     const source = readFileSync(
-      join(migrationsDir, "1786600000000_extend-audit-for-redaction.ts"),
+      join(migrationsDir, "1789000000000_audit-staff-change.ts"), // latest widening of the vocabulary
       "utf8",
     );
     const declared = [...source.matchAll(/^\s*"([a-z_]+)",$/gm)].map((m) => m[1] as string);
