@@ -1,7 +1,7 @@
 /* Athoor Management Console — premium, minimal, compact. System fonts only (no external requests). */
 :root{--ink:#16130f;--ink2:#3b352d;--muted:#7a7166;--line:#e6dfd3;--paper:#fbf9f5;--ivory:#f4efe6;--gold:#a88446;--gold2:#c6a76a;--ok:#2f6b4f;--warn:#9a5b13;--bad:#9b2c2c;--r:10px;
 --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
-*{box-sizing:border-box}html,body{margin:0}body{background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{margin:0}body{background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
 .bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 20px;background:var(--ink);color:#f5efe4}
 .brand{display:flex;flex-direction:column;line-height:1.1}.mark{font-family:var(--serif);letter-spacing:.24em;font-size:15px;color:var(--gold2)}.sub{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#cfc4b2}
 .env{font-size:10px;letter-spacing:.14em;text-transform:uppercase;border:1px solid var(--gold);color:var(--gold2);padding:2px 8px;border-radius:99px}
