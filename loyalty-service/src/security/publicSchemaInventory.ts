@@ -68,6 +68,15 @@ export interface PublicRelation {
 }
 
 export const PUBLIC_SCHEMA_INVENTORY: readonly PublicRelation[] = [
+  // -- Management Console ----------------------------------------------------
+  {
+    name: "staff_members",
+    kind: "table",
+    createdBy: "1788000000000_staff-members.ts",
+    data: "pii",
+    apiAccess: "none",
+    note: "Console allow-list: staff email, display name and server-side role (owner/manager/support).",
+  },
   // -- THE ATHOOR PRIVILEGE V4.0 ---------------------------------------------
   {
     name: "v4_orders",

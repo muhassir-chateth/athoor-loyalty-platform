@@ -18,6 +18,7 @@ import type { DueWorkStatusSource } from "./scheduling/dueWork.js";
 import type { ReferralRoutesOptions } from "./routes/referral.js";
 import { v1Routes } from "./routes/v1.js";
 import { adminRoutes } from "./admin/routes.js";
+import { consoleStaticRoutes } from "./console/static.js";
 import type { AdminAuthenticator } from "./admin/adminAuth.js";
 import type { AdminAdjustmentService } from "./admin/adjustmentService.js";
 import type { AdminCustomerLedgerSource } from "./admin/customerView.js";
@@ -334,6 +335,10 @@ export interface AppDependencies {
    * verifier is used, so the admin surface denies all access until wired.
    */
   adminAuthenticator?: AdminAuthenticator;
+  /** Management Console read model; when absent the console read routes are not registered. */
+  consoleReads?: import("./admin/consoleReads.js").ConsoleReadSource;
+  /** Management Console static pages; registered only when supplied (STAFF_CONSOLE_ENABLED). */
+  consoleStatic?: import("./console/static.js").ConsoleStaticOptions;
   /**
    * Performs admin manual adjustments / manual credits (task 17.1,
    * Req 10.2–10.4). Production wires a ledger + audit backed service; tests and
@@ -721,7 +726,11 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     operationsService: deps.adminOperationsService,
     analyticsService: deps.analyticsService,
     benefitRequestService: deps.adminBenefitRequestService,
+    consoleReads: deps.consoleReads,
   });
+  if (deps.consoleStatic) {
+    app.register(consoleStaticRoutes, deps.consoleStatic);
+  }
 
   return app;
 }

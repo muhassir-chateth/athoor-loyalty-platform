@@ -80,6 +80,12 @@ const EnvSchema = z.object({
   // `Authorization: Bearer <secret>` by an Admin_User. Loaded from secrets/env,
   // never committed (Req 11.6). When absent the admin surface fails closed.
   ADMIN_AUTH_SECRET: z.string().min(1).optional(),
+  // Management Console (Phase 1). Staff sign in to a SEPARATE invite-only Supabase
+  // Auth project per environment. Only the project URL and its PUBLISHABLE (anon)
+  // key are configured — no Supabase secret is held. Off unless explicitly "true".
+  STAFF_CONSOLE_ENABLED: z.enum(["true", "false"]).default("false"),
+  STAFF_AUTH_SUPABASE_URL: z.string().url().regex(/^https:\/\/[a-z0-9]+\.supabase\.co$/).optional(),
+  STAFF_AUTH_SUPABASE_ANON_KEY: z.string().min(20).optional(),
 
   // Membership-Credential service (task 19.2, Req 19.5/19.6). A DEDICATED
   // signing key — separate from the Admin token, webhook secret, and App Proxy
@@ -145,6 +151,11 @@ export interface AppConfig {
   admin: {
     /** Shared secret for the /v1/admin surface (Req 10.1); undefined = fail closed. */
     authSecret?: string;
+  };
+  staffConsole: {
+    enabled: boolean;
+    supabaseUrl?: string;
+    supabaseAnonKey?: string;
   };
   membership: {
     /**
@@ -215,6 +226,11 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     admin: {
       authSecret: env.ADMIN_AUTH_SECRET,
+    },
+    staffConsole: {
+      enabled: env.STAFF_CONSOLE_ENABLED === "true" && Boolean(env.STAFF_AUTH_SUPABASE_URL && env.STAFF_AUTH_SUPABASE_ANON_KEY),
+      supabaseUrl: env.STAFF_AUTH_SUPABASE_URL,
+      supabaseAnonKey: env.STAFF_AUTH_SUPABASE_ANON_KEY,
     },
     membership: {
       signingKey: env.MEMBERSHIP_SIGNING_KEY,

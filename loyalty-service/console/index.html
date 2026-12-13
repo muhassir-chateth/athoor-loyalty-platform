@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Athoor Management Console</title>
+<link rel="stylesheet" href="/console/app.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="mark">MY ATHOOR</span><span class="sub">Management Console</span></div>
+  <span class="env" id="env" hidden></span>
+  <div class="who" id="who" hidden><span id="whoName"></span><span class="role" id="whoRole"></span><button type="button" class="link" id="signOut">Sign out</button></div>
+</header>
+<nav class="nav" id="nav" hidden aria-label="Console sections"></nav>
+<main id="main" tabindex="-1"><p class="muted center pad">Loading…</p></main>
+<p class="sr" aria-live="polite" id="live"></p>
+<script src="/console/app.js" defer></script>
+</body>
+</html>

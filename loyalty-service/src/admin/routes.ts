@@ -75,6 +75,7 @@ import {
   type AnalyticsService,
 } from "./analyticsService.js";
 import { InvalidDateRangeError, type DateRange } from "./analytics.js";
+import type { ConsoleReadSource } from "./consoleReads.js";
 import {
   BENEFIT_REQUEST_TRANSITIONS,
   BenefitRequestInvalidTransitionError,
@@ -131,6 +132,8 @@ export interface AdminRouterOptions {
    * empty queue that could be mistaken for "no work waiting".
    */
   benefitRequestService?: BenefitRequestService;
+  /** Management Console read model (Phase 1). When absent the console read routes are not registered. */
+  consoleReads?: ConsoleReadSource;
 }
 
 /** Request body for POST /v1/admin/benefit-requests/:id/transition (task 41). */
@@ -203,6 +206,45 @@ function sendValidationError(reply: FastifyReply, error: z.ZodError): FastifyRep
 export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions = {}): Promise<void> {
   // Deny any admin tool access without an authenticated admin role (Req 10.1).
   registerAdminAuth(app, { authenticator: opts.adminAuthenticator });
+
+  // GET /v1/admin/me — who is signed in and with which role (console bootstrap).
+  app.get("/me", async (req) => {
+    const c = req.adminCtx!;
+    return { staffId: c.staffId ?? null, name: c.staffName ?? null, email: c.staffEmail ?? null, role: c.staffRole ?? "owner", via: c.via ?? "break_glass" };
+  });
+
+  // Management Console read surfaces (Phase 1). Read-only; role-gated by the matrix.
+  const reads = opts.consoleReads;
+  if (reads) {
+    const noStore = (reply: FastifyReply) => reply.header("cache-control", "no-store");
+    app.get("/console/overview", async (_req, reply) => { noStore(reply); return reads.overview(); });
+    app.get("/console/liabilities", async (_req, reply) => { noStore(reply); return reads.liabilities(); });
+    app.get("/console/customers", async (req, reply) => {
+      const q = z.object({ q: z.string().max(120).default(""), limit: z.coerce.number().int().min(1).max(100).default(25) }).safeParse(req.query);
+      if (!q.success) return sendValidationError(reply, q.error);
+      noStore(reply);
+      return { customers: await reads.searchCustomers(q.data.q, q.data.limit) };
+    });
+    app.get("/console/customers/:customerId", async (req, reply) => {
+      const p = z.object({ customerId: z.string().uuid() }).safeParse(req.params);
+      if (!p.success) return sendValidationError(reply, p.error);
+      const detail = await reads.customer(p.data.customerId);
+      if (!detail) return reply.code(404).send({ error: "not_found" });
+      noStore(reply);
+      return detail;
+    });
+    app.get("/console/audit", async (req, reply) => {
+      const q = z.object({
+        limit: z.coerce.number().int().min(1).max(200).default(50),
+        before: z.string().datetime().optional(),
+        type: z.string().regex(/^[a-z_]{1,40}$/).optional(),
+        customerId: z.string().uuid().optional(),
+      }).safeParse(req.query);
+      if (!q.success) return sendValidationError(reply, q.error);
+      noStore(reply);
+      return { entries: await reads.audit(q.data) };
+    });
+  }
   const markdown = opts.guardedMarkdown;
   if (markdown) {
     const input = z.object({

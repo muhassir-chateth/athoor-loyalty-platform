@@ -22,6 +22,8 @@ import { PgBossWebhookEnqueuer, WEBHOOK_PROCESS_QUEUE } from "./webhooks/enqueue
 import { LedgerRepository } from "./ledger/repository.js";
 import { PgAuditTrailRecorder } from "./admin/auditTrail.js";
 import { SharedSecretAdminAuthenticator } from "./admin/adminAuth.js";
+import { CompositeAdminAuthenticator, HttpJwksSource, PgStaffDirectory, SupabaseStaffAuthenticator } from "./admin/staffAuth.js";
+import { PgConsoleReadSource } from "./admin/consoleReads.js";
 import { LedgerAdminAdjustmentService } from "./admin/adjustmentService.js";
 import { PgAdminCustomerLedgerSource } from "./admin/customerView.js";
 import { PgFraudReviewSource } from "./admin/fraudReview.js";
@@ -518,7 +520,23 @@ async function main(): Promise<void> {
         return metafieldEnqueuer;
       },
     },
-    adminAuthenticator: new SharedSecretAdminAuthenticator(config.admin.authSecret),
+    // Break-glass shared secret (server-side only, owner-equivalent) + individual
+    // staff logins (Supabase JWT + mandatory TOTP + staff_members) when the
+    // Management Console is enabled for this environment.
+    adminAuthenticator: new CompositeAdminAuthenticator(
+      config.staffConsole.enabled
+        ? new SupabaseStaffAuthenticator({
+            jwks: new HttpJwksSource(`${config.staffConsole.supabaseUrl}/auth/v1/.well-known/jwks.json`),
+            issuer: `${config.staffConsole.supabaseUrl}/auth/v1`,
+            directory: new PgStaffDirectory(pool),
+          })
+        : null,
+      new SharedSecretAdminAuthenticator(config.admin.authSecret),
+    ),
+    consoleReads: config.staffConsole.enabled ? new PgConsoleReadSource(pool) : undefined,
+    consoleStatic: config.staffConsole.enabled
+      ? { supabaseUrl: config.staffConsole.supabaseUrl!, supabaseAnonKey: config.staffConsole.supabaseAnonKey!, environmentLabel: config.shopify.shopDomain.includes("staging") ? "Staging" : "Live" }
+      : undefined,
     // Adjustments/credits change the Balance → refresh the display cache
     // (Req 13.5a), using the same Admin-gated enqueuer.
     adminAdjustmentService: new LedgerAdminAdjustmentService({

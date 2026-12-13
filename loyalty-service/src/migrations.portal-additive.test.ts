@@ -598,6 +598,14 @@ const LEDGER_RESERVATION_MIGRATIONS: readonly string[] = [
 const PRIVILEGE_V4_MIGRATIONS: readonly string[] = [
   "1787000000000_privilege-v4.ts",
 ];
+/**
+ * MANAGEMENT CONSOLE CLASS. Creates the server-side staff allow-list only
+ * (`staff_members`): no customer table is touched, RLS is on and nothing is
+ * granted to the Supabase API roles; the backup role gets SELECT.
+ */
+const CONSOLE_MIGRATIONS: readonly string[] = [
+  "1788000000000_staff-members.ts",
+];
 
 let portalFilenames: string[];
 /** The table-creating family — every portal migration except the widening class. */
@@ -628,7 +636,8 @@ beforeAll(async () => {
     (f) =>
       !CONSTRAINT_WIDENING_MIGRATIONS.includes(f) &&
       !LEDGER_RESERVATION_MIGRATIONS.includes(f) &&
-      !PRIVILEGE_V4_MIGRATIONS.includes(f),
+      !PRIVILEGE_V4_MIGRATIONS.includes(f) &&
+      !CONSOLE_MIGRATIONS.includes(f),
   );
 
   // The universe of table names that existed before the portal series. Read as
@@ -774,7 +783,7 @@ describe("discovery — the portal migration surface, found rather than assumed"
     // what stops a migration being excluded from the table family and then never
     // asserted by anything — the failure mode a per-assertion filter would have
     // allowed.
-    expect(loaded.length + widening.length + reservation.length + privilegeV4.length).toBe(portalFilenames.length);
+    expect(loaded.length + widening.length + reservation.length + privilegeV4.length + CONSOLE_MIGRATIONS.length).toBe(portalFilenames.length);
     for (const migration of [...loaded, ...widening, ...reservation, ...privilegeV4]) {
       expect(migration.hasShorthands, `${migration.filename} should export shorthands`).toBe(true);
     }
@@ -785,13 +794,14 @@ describe("discovery — the portal migration surface, found rather than assumed"
     const inWidening = new Set(CONSTRAINT_WIDENING_MIGRATIONS);
     const inReservation = new Set(LEDGER_RESERVATION_MIGRATIONS);
     const inPrivilegeV4 = new Set(PRIVILEGE_V4_MIGRATIONS);
+    const inConsole = new Set(CONSOLE_MIGRATIONS);
     for (const filename of portalFilenames) {
-      const memberships = [inFamily.has(filename), inWidening.has(filename), inReservation.has(filename), inPrivilegeV4.has(filename)].filter(Boolean).length;
+      const memberships = [inFamily.has(filename), inWidening.has(filename), inReservation.has(filename), inPrivilegeV4.has(filename), inConsole.has(filename)].filter(Boolean).length;
       expect(memberships, `${filename} belongs to ${memberships} classes, expected exactly 1`).toBe(1);
     }
     // And no declared widening migration is absent from disk — a stale name here
     // would silently shrink the table family's coverage.
-    for (const declared of [...CONSTRAINT_WIDENING_MIGRATIONS, ...LEDGER_RESERVATION_MIGRATIONS, ...PRIVILEGE_V4_MIGRATIONS]) {
+    for (const declared of [...CONSTRAINT_WIDENING_MIGRATIONS, ...LEDGER_RESERVATION_MIGRATIONS, ...PRIVILEGE_V4_MIGRATIONS, ...CONSOLE_MIGRATIONS]) {
       expect(portalFilenames, `${declared} is declared but not on disk`).toContain(declared);
     }
   });
@@ -1490,5 +1500,27 @@ describe("privilege V4 migration — additive, value-preserving, backup-covered"
       expect(tablesDropped(m.down)).toEqual([...tablesCreated(m.up)].reverse());
       expect(m.down.some((s) => /^ALTER\s+TABLE\s+point_lots\s+DROP\s+COLUMN\s+rule_version$/i.test(s))).toBe(true);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Management Console class — staff allow-list only
+// ---------------------------------------------------------------------------
+describe("management console migration — staff allow-list, locked down", () => {
+  const src = () => readFileSync(join(migrationsDir, CONSOLE_MIGRATIONS[0]!), "utf8");
+  it("creates only staff_members and touches no existing table", () => {
+    const creates = [...src().matchAll(/\bCREATE\s+TABLE\s+([a-z_][a-z0-9_]*)/gi)].map((m) => m[1]);
+    expect(creates).toEqual(["staff_members"]);
+    const sql = src().replace(/\/\*[\s\S]*?\*\//g, "");
+    expect([...sql.matchAll(/\bALTER\s+TABLE\s+([a-z_][a-z0-9_]*)/gi)].map((m) => m[1])).toEqual(["staff_members"]);
+    expect(sql).not.toMatch(/\b(UPDATE\s+\w+\s+SET|DELETE\s+FROM|INSERT\s+INTO|TRUNCATE)\b/i);
+  });
+  it("enables RLS, revokes the Supabase API roles and grants only backup SELECT", () => {
+    expect(src()).toMatch(/ALTER TABLE staff_members ENABLE ROW LEVEL SECURITY/);
+    expect(src()).toMatch(/REVOKE ALL ON staff_members FROM %I/);
+    expect(src()).not.toMatch(/GRANT\s+(?!SELECT ON staff_members TO athoor_backup)/);
+  });
+  it("down drops only staff_members", () => {
+    expect(src().split("export function down")[1]).toMatch(/^\(pgm: MigrationBuilder\): void \{\s*pgm\.sql\(`DROP TABLE staff_members;`\);/);
   });
 });
