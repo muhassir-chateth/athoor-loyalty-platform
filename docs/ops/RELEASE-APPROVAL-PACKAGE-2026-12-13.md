@@ -27,3 +27,22 @@ Cause: production metafield definitions `loyalty.points_balance` / `lifetime_poi
 - **GO** for steps A–E, 3–8 when approved: rehearsed, tested (4,609 tests), reversible.
 - **NO-GO for Gate 9 (V4) until**: live test purchase passes; owner approves the V4 storefront and portal design; actual costs entered in Finance; Gate 6 has run ≥1 day with metafields in sync; owner commercial sign-off and date.
 - **Not built (needs approval to send)**: lifecycle marketing emails other than birthday; recovery 10% offers.
+
+## Executed in production on 2026-12-13 (owner-authorised)
+| Step | Result | Evidence | Rollback |
+|---|---|---|---|
+| E · 6 email templates | published, read-back identical to the kit, Shopify preview: 0 Liquid errors, no stale offer text, largest 74.9 KB | backup `docs/ops/evidence/release/live-email-backup-20261213T2028Z/` (restored-source) | `node email-publish.mjs --revert 1 2 3 4 5 6` |
+| D · The Collection | ARCHIVED (not deleted); no orders, drafts, channels, collections, discounts, stock or reviews; The House Collection unchanged (active, £109.99, 11) | Admin API read-back | set status DRAFT/ACTIVE |
+| C · BLACKFRIDAY26, GXZ0FD4J8SP2 | Expired (end date 13 Dec); both 0 uses ever; no theme, email or order reference; WELCOME675 and ATHOOR15 unchanged | admin discount pages | remove end date |
+| Points display hotfix | PR #70 (main + 7013f56 only), 4,407 tests; **awaiting owner merge** (production auto-deploys on merge) | github.com/muhassir-chateth/athoor-loyalty-platform/pull/70 | revert PR |
+
+## Finance inputs (owner provides; Render → FINANCE_MODEL_CONFIG, JSON)
+```json
+{ "landedCostGBP": { "identity": 25, "oldMoney": 20, "gissah": 20 },
+  "packagingPerBottleGBP": 2, "packagingStressPerBottleGBP": 3, "postagePerOrderGBP": 2.5,
+  "paymentFeePct": 0.02, "paymentFeeFixedGBP": 0.25, "vatRate": 0.2,
+  "deliveryChargeGBP": 2.99, "freeDeliveryFromGBP": 60,
+  "monthlyOverheadGBP": { "shopify": 25, "vatAccounting": 15 },
+  "redemptionRate": 1, "warnBelowContributionGBP": 5 }
+```
+Landed cost = per 50 ml bottle, ex-VAT (recoverable import VAT excluded): purchase price + freight + duty + clearance.
