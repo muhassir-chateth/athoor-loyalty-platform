@@ -100,3 +100,9 @@ code.secret{display:block;word-break:break-all;background:var(--champ);padding:8
   main{padding:14px 12px 40px}h1{font-size:20px}.kpi .v{font-size:19px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .hide-sm{display:none}.tbl td,.tbl th{padding:8px 8px}.timeline li{grid-template-columns:70px 22px 1fr}
 }
+
+.hero .grid{grid-template-columns:repeat(auto-fit,minmax(118px,1fr))}
+.shell>div{min-width:0}.shell{align-content:start}
+@media(max-width:900px){.shell{grid-template-rows:auto 1fr}.side{display:block}main{overflow-x:hidden}.head .meta{width:100%}.order header{padding:9px 11px}.order .body{padding:9px 11px}}
+.hero>*,.cols>*,.grid>*,.idcard>div{min-width:0}.meta,.idcard h1{overflow-wrap:anywhere}
+@media(max-width:900px){.shell{grid-template-columns:minmax(0,1fr)}.side{min-width:0}}

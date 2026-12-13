@@ -29,7 +29,7 @@
     search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16M21 21l-4.3-4.3", refresh: "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15", back: "M15 18l-6-6 6-6", sort: "M7 15l5 5 5-5M7 9l5-5 5 5",
   };
   function icon(name) { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "i"); s.setAttribute("aria-hidden", "true"); const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", ICONS[name] || ICONS.overview); s.append(p); return s; }
-  const render = (...nodes) => { main.replaceChildren(...nodes); main.focus({ preventScroll: true }); window.scrollTo(0, 0); };
+  const render = (...nodes) => { main.replaceChildren(...nodes.flat().filter((n) => n != null && n !== false)); main.focus({ preventScroll: true }); window.scrollTo(0, 0); };
   const say = (t) => { $("live").textContent = t; };
   const UN = () => h("span", { class: "unavail" }, "Unavailable");
   const has = (v) => v !== null && v !== undefined;
@@ -209,7 +209,7 @@
         sel("delivery", [["", "Any delivery status"], ["awaiting_fulfilment", "Awaiting fulfilment"], ["dispatched", "Dispatched"], ["in_transit", "In transit"], ["delivered_verified", "Delivered · verified"], ["exception", "Exception"], ["returned", "Returned"]], "Filter by latest delivery"),
         sel("hasPoints", [["", "Any points"], ["1", "Has points"]], "Filter by points")),
       table([
-        { t: "Customer", sortKey: "name", v: (r) => h("div", { class: "who2" }, h("b", {}, r.name || r.email || "Unnamed"), h("span", {}, r.name ? r.email || "" : ""), r.status === "deleted_in_shopify" ? h("span", { class: "chip bad" }, "Deleted in Shopify") : r.status === "anonymised" ? h("span", { class: "chip ghost" }, "Anonymised") : null) },
+        { t: "Customer", sortKey: "name", v: (r) => h("div", { class: "who2" }, h("b", {}, r.name || r.email || "Unnamed"), h("span", {}, r.name && r.email && r.name.toLowerCase() !== r.email.toLowerCase() ? r.email : ""), r.status === "deleted_in_shopify" ? h("span", { class: "chip bad" }, "Deleted in Shopify") : r.status === "anonymised" ? h("span", { class: "chip ghost" }, "Anonymised") : null) },
         { t: "Tier", v: (r) => tierChip(r.tier) },
         { t: "Orders", n: 1, sortKey: "orders", v: (r) => int(r.orders) },
         { t: "Lifetime spend", n: 1, sortKey: "spend", v: (r) => gbp(r.lifetimeSpendGBP) },
@@ -251,7 +251,7 @@
           h("dl", { class: "kv", style: "margin-top:10px" }, h("dt", {}, "Member since"), h("dd", {}, day(P.joinedAt)), h("dt", {}, "Referral code"), h("dd", { class: "mono" }, M.referralCode || "—"),
             h("dt", {}, "Email marketing"), h("dd", {}, P.marketing.email ? P.marketing.email.toLowerCase().replace(/_/g, " ") : UN())) ]
           : h("p", { class: "muted small" }, "Not enrolled in The Athoor Privilege.")));
-    const paint = () => { body.replaceChildren(...(VIEWS[active] || VIEWS.summary)()); };
+    const paint = () => { body.replaceChildren(...(VIEWS[active] || VIEWS.summary)().flat().filter((n) => n != null && n !== false)); };
     const orderCard = (o) => h("article", { class: "order" },
       h("header", {}, h("div", {}, h("b", {}, o.name), " ", h("span", { class: "muted small" }, date(o.createdAt))), h("div", { class: "meta" }, h("span", { class: "chip" + (o.financial === "PAID" ? " ok" : o.financial === "REFUNDED" || o.financial === "PARTIALLY_REFUNDED" ? " bad" : "") }, (o.financial || "—").toLowerCase().replace(/_/g, " ")), deliveryChip(o.delivery), o.cancelledAt ? h("span", { class: "chip bad" }, "Cancelled") : null)),
       h("div", { class: "body" },
@@ -306,8 +306,8 @@
       return h("div", { class: "panel" }, h("dl", { class: "kv" }, h("dt", {}, "Status"), h("dd", {}, v("status")), h("dt", {}, "Activated"), h("dd", {}, dp.activated_at || dp.starts_at ? day(dp.activated_at || dp.starts_at) : "—"),
         h("dt", {}, "Expires"), h("dd", {}, dp.expires_at ? day(dp.expires_at) : "—"), h("dt", {}, "Code"), h("dd", { class: "mono" }, v("code")), h("dt", {}, "Associated order"), h("dd", {}, v("used_order") !== "—" ? v("used_order") : v("source_order"))));
     }
-    render(h("a", { href: "#/customers", class: "btn2", style: "margin-bottom:12px" }, icon("back"), "Customers"),
-      h("div", { class: "meta", style: "float:right" }, shopOk ? h("span", {}, "Shopify refreshed " + date(c.sources.shopify.refreshedAt)) : h("span", { class: "chip warn" }, "Shopify unavailable"), h("button", { class: "btn2", type: "button", onclick: () => { location.hash = "#/customer/" + encodeURIComponent(key) + "?fresh=1"; } }, icon("refresh"), "Refresh")),
+    render(h("div", { class: "head" }, h("a", { href: "#/customers", class: "btn2" }, icon("back"), "Customers"),
+      h("div", { class: "meta" }, shopOk ? h("span", {}, "Shopify refreshed " + date(c.sources.shopify.refreshedAt)) : h("span", { class: "chip warn" }, "Shopify unavailable"), h("button", { class: "btn2", type: "button", onclick: () => { location.hash = "#/customer/" + encodeURIComponent(key) + "?fresh=1"; } }, icon("refresh"), "Refresh"))),
       hero, tabBar, body);
     paint();
   }
