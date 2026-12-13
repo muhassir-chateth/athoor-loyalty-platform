@@ -41,6 +41,7 @@ import { GuardedMarkdownError, type GuardedMarkdown } from "../redemption/guarde
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { OperationKeyMismatchError, OperationReplayError, PossibleDuplicateError } from "./adjustments.js";
 import { registerAdminAuth, type AdminAuthenticator, type AdminCtx } from "./adminAuth.js";
 import {
   InMemoryAdminAdjustmentService,
@@ -140,6 +141,8 @@ export interface AdminRouterOptions {
   customer360?: Customer360;
   executive?: import("./executive.js").ExecutiveAnalytics;
   /** Increment 5: staff management, operation guard, Owner erasure. */
+  /** STAFF_OPERATIONS_ENABLED: when false, every staff-session POST is refused at the API (read-only console). */
+  staffOperationsEnabled?: boolean;
   staffOps?: { admin: import("./staffOps.js").PgStaffAdmin; guard: import("./staffOps.js").OperationGuard; erasure: import("./staffOps.js").CustomerErasure };
 }
 
@@ -213,13 +216,20 @@ function sendValidationError(reply: FastifyReply, error: z.ZodError): FastifyRep
 export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions = {}): Promise<void> {
   // Deny any admin tool access without an authenticated admin role (Req 10.1).
   registerAdminAuth(app, { authenticator: opts.adminAuthenticator });
+  // Read-only mode: refuse staff-session writes at the API unless STAFF_OPERATIONS_ENABLED=true.
+  // Break-glass maintenance keeps its existing contract so loyalty automation and scripts are unaffected.
+  app.addHook("preHandler", async (req, reply) => {
+    if (reply.sent || req.method !== "POST" || opts.staffOperationsEnabled === true) return;
+    if ((req.adminCtx as AdminCtx | undefined)?.via === "staff") return reply.code(403).send({ error: "operations_disabled", message: "Staff operations are disabled on this environment (read-only)." });
+  });
   const ops = opts.staffOps;
   if (ops) {
     // Operational POSTs from staff sessions require an Idempotency-Key: a repeat replays the stored result,
     // a concurrent repeat is refused, and an identical action inside two minutes needs explicit confirmation.
     const GUARDED: Record<string, (b: any, p: any) => string | null> = {
-      "/v1/admin/adjustments": (b) => `adj:${b?.customerId}:${b?.points}:${String(b?.reason ?? "").trim().toLowerCase()}`,
-      "/v1/admin/credits": (b) => `cred:${b?.customerId}:${b?.points}:${b?.action}`,
+      // Financial operations: duplicate detection is durable and transactional in the ledger (staff_operation_keys).
+      "/v1/admin/adjustments": () => null,
+      "/v1/admin/credits": () => null,
       "/v1/admin/v4/orders/:orderId/delivered": (_b, p) => `dlv:${p?.orderId}`,
       "/v1/admin/benefit-requests/:id/transition": (b, p) => `ben:${p?.id}:${b?.status}`,
       "/v1/admin/console/staff": () => null, "/v1/admin/console/staff/:id": () => null, "/v1/admin/console/c360/:key/erasure": () => null,
@@ -260,6 +270,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
       if (!pid.success) return reply.code(400).send({ error: "invalid_request" }); if (!b.success) return sendValidationError(reply, b.error);
       try { return { staff: await ops.admin.update(pid.data, { active: b.data.active, role: b.data.role }, actor(req)) }; } catch (e) { return sendErr(reply, e); }
     });
+    app.get("/console/erasure-requests", async (_req, reply) => { reply.header("cache-control", "no-store"); return { requests: await ops.erasure.requests() }; });
     app.get("/console/c360/:key/erasure", async (req, reply) => { reply.header("cache-control", "no-store"); try { return await ops.erasure.preview(String((req.params as any).key)); } catch (e) { return sendErr(reply, e); } });
     app.post("/console/c360/:key/erasure", async (req, reply) => {
       const b = z.object({ confirm: z.string().max(80) }).safeParse(req.body); if (!b.success) return sendValidationError(reply, b.error);
@@ -270,7 +281,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
   // GET /v1/admin/me — who is signed in and with which role (console bootstrap).
   app.get("/me", async (req) => {
     const c = req.adminCtx!;
-    return { staffId: c.staffId ?? null, name: c.staffName ?? null, email: c.staffEmail ?? null, role: c.staffRole ?? "owner", via: c.via ?? "break_glass" };
+    return { staffId: c.staffId ?? null, name: c.staffName ?? null, email: c.staffEmail ?? null, role: c.staffRole ?? "owner", via: c.via ?? "break_glass", operationsEnabled: opts.staffOperationsEnabled === true };
   });
 
   // Customer 360 directory + profile (Increment 1). Read-only; PII masked server-side for Support.
@@ -393,6 +404,14 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
   const analyticsService = opts.analyticsService ?? createInMemoryAnalyticsService();
 
   // POST /v1/admin/adjustments — manual signed point adjustment (Req 10.2/10.3).
+  const staffOperationOf = (req: FastifyRequest) => { const k = req.headers["idempotency-key"]; const c = req.adminCtx as AdminCtx;
+    return typeof k === "string" && /^[A-Za-z0-9._:-]{8,128}$/.test(k) ? { key: k, staffRef: c.staffId ? "staff:" + c.staffId : "admin:" + c.adminUserId, confirmDuplicate: Boolean((req.body as any)?.confirmDuplicate) } : undefined; };
+  const replyForOperation = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof OperationReplayError) return reply.code(200).header("idempotent-replay", "true").send({ replayed: true, ledgerEntryId: err.ledgerEntryId });
+    if (err instanceof PossibleDuplicateError) return reply.code(409).send({ error: "possible_duplicate", message: `An identical action was recorded at ${err.previousAt} (${err.previousBy}). Confirm to record a separate transaction.`, previousAt: err.previousAt });
+    if (err instanceof OperationKeyMismatchError) return reply.code(422).send({ error: "idempotency_key_reused", message: err.message });
+    return null;
+  };
   app.post("/adjustments", async (req: FastifyRequest, reply: FastifyReply) => {
     const admin = req.adminCtx as AdminCtx; // guaranteed by the admin-auth preHandler
     const parsed = AdjustmentBodySchema.safeParse(req.body);
@@ -405,11 +424,13 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
           customerId: parsed.data.customerId,
           points: parsed.data.points,
           reason: parsed.data.reason,
+          operation: staffOperationOf(req),
         },
         admin,
       );
       return reply.code(201).send(toAdjustmentResponse(result));
     } catch (err) {
+      const op = replyForOperation(reply, err); if (op) return op;
       const handled = replyForKnownError(reply, err);
       if (handled) {
         return handled;
@@ -433,11 +454,13 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
           points: parsed.data.points,
           action: parsed.data.action,
           reason: parsed.data.reason,
+          operation: staffOperationOf(req),
         },
         admin,
       );
       return reply.code(201).send(toAdjustmentResponse(result));
     } catch (err) {
+      const op = replyForOperation(reply, err); if (op) return op;
       const handled = replyForKnownError(reply, err);
       if (handled) {
         return handled;

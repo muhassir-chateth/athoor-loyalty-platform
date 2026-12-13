@@ -111,15 +111,37 @@ export class CustomerErasure {
       loyalty, retained: { ledgerEntries: Number(led?.rows[0]?.n ?? 0), pointsBalance: Number(led?.rows[0]?.bal ?? 0), issuedVouchers: Number(pend?.rows[0]?.n ?? 0) },
       confirmPhrase: `ERASE ${key}` };
   }
+  /** Requested → (Shopify accepted) pending_shopify → completed only after redaction actually runs; failed with detail. */
   async execute(key: string, confirmText: string, actorId: string) {
     if (confirmText !== `ERASE ${key}`) throw new StaffAdminError("not_confirmed", `Type ERASE ${key} to confirm.`, 400);
     const p = await this.preview(key); const out: Record<string, unknown> = { key };
-    if (p.shopify?.exists) {
-      if (!p.shopify.canDelete) throw new StaffAdminError("shopify_erasure_required", "This customer has orders, so Shopify does not allow deletion. Shopify's data-erasure request (write_customer_data_erasure) is required; it is not yet granted. Nothing was changed.");
-      const d = await this.shopify!.deleteCustomer(p.shopifyId!); if (!d.deleted) throw new StaffAdminError("shopify_refused", "Shopify refused: " + d.errors.join("; "));
-      out.shopify = "deleted";
+    const req = await this.db.query<{ id: string }>(`INSERT INTO customer_erasure_requests (customer_id, source, status, shopify_customer_id, requested_by, detail) VALUES ($1::uuid, 'operator', 'received', $2::bigint, $3, $4::jsonb) RETURNING id::text`,
+      [p.loyaltyId, p.shopifyId, actorId, JSON.stringify({ method: p.shopify?.method ?? "loyalty_only" })]);
+    const requestId = req.rows[0]!.id; out.requestId = requestId;
+    const mark = (status: string, detail: Record<string, unknown>) => this.db.query(`UPDATE customer_erasure_requests SET status = $2, detail = COALESCE(detail, '{}'::jsonb) || $3::jsonb, updated_at = now(), completed_at = CASE WHEN $2 = 'completed' THEN now() ELSE completed_at END WHERE id = $1::uuid`, [requestId, status, JSON.stringify(detail)]);
+    try {
+      if (p.shopify?.exists && !p.shopify.canDelete) {
+        const r = await this.shopify!.requestDataErasure(p.shopifyId!);
+        if (!r.accepted) { await mark("failed", { shopify: r.errors }); throw new StaffAdminError("shopify_refused", "Shopify refused the erasure request: " + r.errors.join("; ")); }
+        await mark("pending_shopify", { shopifyRequestedAt: new Date().toISOString() });
+        return { ...out, status: "pending_shopify", message: "Shopify accepted the erasure request. The loyalty record is anonymised automatically when Shopify confirms (customers/redact)." };
+      }
+      if (p.shopify?.exists) {
+        const d = await this.shopify!.deleteCustomer(p.shopifyId!);
+        if (!d.deleted) { await mark("failed", { shopify: d.errors }); throw new StaffAdminError("shopify_refused", "Shopify refused: " + d.errors.join("; ")); }
+        out.shopify = "deleted";
+      }
+      if (p.loyaltyId) out.loyalty = await runCustomerRedaction(this.tx, { customerId: p.loyaltyId, dryRun: false, confirm: true, actorId });
+      else await mark("completed", { loyalty: "no record held" });
+      return { ...out, status: "completed" };
+    } catch (e) {
+      if (!(e instanceof StaffAdminError)) await mark("failed", { error: (e as Error).message.slice(0, 300) }).catch(() => {});
+      throw e;
     }
-    if (p.loyaltyId) out.loyalty = await runCustomerRedaction(this.tx, { customerId: p.loyaltyId, dryRun: false, confirm: true, actorId });
-    return out;
+  }
+  async requests() {
+    const r = await this.db.query<Record<string, any>>(`SELECT r.id::text, r.customer_id::text, r.shopify_customer_id::text, r.source, r.status, r.requested_at, r.updated_at, r.completed_at, r.requested_by, r.detail FROM customer_erasure_requests r ORDER BY r.requested_at DESC LIMIT 200`);
+    return r.rows.map((x) => ({ id: x.id, customerId: x.customer_id, shopifyId: x.shopify_customer_id, source: x.source, status: x.status, requestedAt: new Date(x.requested_at).toISOString(),
+      updatedAt: x.updated_at ? new Date(x.updated_at).toISOString() : null, completedAt: x.completed_at ? new Date(x.completed_at).toISOString() : null, requestedBy: x.requested_by, detail: x.detail }));
   }
 }

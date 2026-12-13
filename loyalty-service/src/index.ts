@@ -550,6 +550,7 @@ async function main(): Promise<void> {
       : undefined,
     // Increment 3: executive analytics share the same Shopify reader (one 60 s cache, no extra client).
     // Increment 5: Owner staff management, idempotent/duplicate-guarded operations, Owner erasure (reuses audit, idempotency, redaction).
+    staffOperationsEnabled: config.staffConsole.enabled && config.staffConsole.operationsEnabled,
     staffOps: config.staffConsole.enabled ? { admin: new PgStaffAdmin(pool, auditRecorder), guard: new OperationGuard(new PgIdempotencyStore(pool)), erasure: new CustomerErasure(pool, pgTransactor(pool as any), consoleShopifyReader) } : undefined,
     executive: config.staffConsole.enabled ? new ExecutiveAnalytics(consoleShopifyReader, new PgExecutiveSource(pool), new PgConsoleReadSource(pool)) : undefined,
     consoleStatic: config.staffConsole.enabled
@@ -886,7 +887,7 @@ async function main(): Promise<void> {
       return outcome.status === "rewarded" ? { referrerId: outcome.referrerId } : null;
     },
     metafieldEnqueuer,
-    compliance: { db: pool, log: app.log },
+    compliance: { db: pool, log: app.log, autoRedact: config.staffConsole.complianceAutoRedact ? { transactor: pgTransactor(pool as any) } : undefined },
     onCacheEnqueueError: (err, customerId) =>
       app.log.warn(
         { err, customerId },

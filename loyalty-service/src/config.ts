@@ -84,6 +84,10 @@ const EnvSchema = z.object({
   // Auth project per environment. Only the project URL and its PUBLISHABLE (anon)
   // key are configured — no Supabase secret is held. Off unless explicitly "true".
   STAFF_CONSOLE_ENABLED: z.enum(["true", "false"]).default("false"),
+  /** Staff-console write operations (adjustments, credits, delivery, benefits, staff, erasure). Secure default: read-only. */
+  STAFF_OPERATIONS_ENABLED: z.enum(["true", "false"]).default("false"),
+  /** Process Shopify customers/redact automatically (loyalty anonymisation). Default: queue for an operator. */
+  COMPLIANCE_AUTO_REDACT: z.enum(["true", "false"]).default("false"),
   STAFF_AUTH_SUPABASE_URL: z.string().url().regex(/^https:\/\/[a-z0-9]+\.supabase\.co$/).optional(),
   STAFF_AUTH_SUPABASE_ANON_KEY: z.string().min(20).optional(),
 
@@ -154,6 +158,8 @@ export interface AppConfig {
   };
   staffConsole: {
     enabled: boolean;
+    operationsEnabled: boolean;
+    complianceAutoRedact: boolean;
     supabaseUrl?: string;
     supabaseAnonKey?: string;
   };
@@ -229,6 +235,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     staffConsole: {
       enabled: env.STAFF_CONSOLE_ENABLED === "true" && Boolean(env.STAFF_AUTH_SUPABASE_URL && env.STAFF_AUTH_SUPABASE_ANON_KEY),
+      operationsEnabled: env.STAFF_OPERATIONS_ENABLED === "true",
+      complianceAutoRedact: env.COMPLIANCE_AUTO_REDACT === "true",
       supabaseUrl: env.STAFF_AUTH_SUPABASE_URL,
       supabaseAnonKey: env.STAFF_AUTH_SUPABASE_ANON_KEY,
     },

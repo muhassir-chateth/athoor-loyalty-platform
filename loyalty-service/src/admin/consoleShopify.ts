@@ -174,6 +174,13 @@ export class ShopifyCustomerReader {
     this.cache.clear();
     return { deleted: Boolean(r.customerDelete?.deletedCustomerId) && errors.length === 0, errors };
   }
+  /** Shopify customerRequestDataErasure (write_customer_data_erasure). Shopify completes it asynchronously and then sends customers/redact. */
+  async requestDataErasure(shopifyId: string): Promise<{ accepted: boolean; errors: string[] }> {
+    const r: any = await this.gql.request(`mutation($id: ID!) { customerRequestDataErasure(customerId: $id) { customerId userErrors { field message code } } }`, { id: `gid://shopify/Customer/${shopifyId}` });
+    const errors = (r.customerRequestDataErasure?.userErrors ?? []).map((e: any) => String(e.code ? e.code + ": " + e.message : e.message));
+    this.cache.clear();
+    return { accepted: Boolean(r.customerRequestDataErasure?.customerId) && errors.length === 0, errors };
+  }
   /** Order number (e.g. "#1013" or "1013") → Shopify customer id, or null. */
   async customerIdForOrder(orderName: string): Promise<string | null> {
     const name = orderName.startsWith("#") ? orderName : `#${orderName}`;

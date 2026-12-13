@@ -328,6 +328,8 @@
   // ---------- Increment 5: staff operations ----------
   const ntxt = (v) => (has(v) ? Number(v).toLocaleString("en-GB") : "unavailable");
   const can = (...roles) => Boolean(S.me && roles.includes(S.me.role));
+  /** Write actions also need STAFF_OPERATIONS_ENABLED (the API refuses them otherwise). */
+  const canAct = (...roles) => can(...roles) && Boolean(S.me && S.me.operationsEnabled);
   const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
   async function apiPost(path, body, key) {
     if (S.expiresAt - Date.now() < 60_000) await refreshSession();
@@ -361,7 +363,8 @@
   const reloadFresh = () => { const [p, q] = location.hash.split("?"); const qs = new URLSearchParams(q || ""); qs.set("fresh", "1"); location.hash = p + "?" + qs; if (location.hash === p + "?" + qs) route(); };
   function profileActions(c, key) {
     const out = [];
-    if (c.loyaltyId && can("owner", "manager")) {
+    if (!S.me.operationsEnabled && can("owner", "manager")) out.push(h("span", { class: "chip ghost", title: "Staff operations are disabled on this environment" }, "Read-only"));
+    if (c.loyaltyId && canAct("owner", "manager")) {
       out.push(h("button", { class: "btn2", type: "button", onclick: () => actionDialog({ title: "Adjust points", intro: "Signed change to " + (c.personal.name || "this customer") + "’s balance (available " + ntxt(c.points ? c.points.available : null) + "). Recorded permanently in the ledger and audit history.",
         fields: [{ name: "points", label: "Points (e.g. 50 or −50)", type: "number", step: 1, inputmode: "numeric" }, { name: "reason", label: "Reason (required)", type: "textarea" }], confirm: "Post adjustment",
         submit: async (fd, k, dup) => { const n = Number(fd.points); if (!Number.isInteger(n) || n === 0) throw new Error("Enter a whole, non-zero number of points."); await apiPost("/adjustments", { customerId: c.loyaltyId, points: n, reason: fd.reason, confirmDuplicate: dup }, k); reloadFresh(); } }) }, icon("points"), "Adjust points"));
@@ -369,7 +372,7 @@
         fields: [{ name: "action", label: "Action", type: "select", options: [["instagram_follow", "Instagram follow"], ["social_share", "Social share"], ["in_store_event_attendance", "In-store event"], ["offline_action", "Other offline action"]] }, { name: "points", label: "Points", type: "number", step: 1, inputmode: "numeric" }, { name: "reason", label: "Reason (required)", type: "textarea" }], confirm: "Credit points",
         submit: async (fd, k, dup) => { const n = Number(fd.points); if (!Number.isInteger(n) || n <= 0) throw new Error("Enter a whole number of points above zero."); await apiPost("/credits", { customerId: c.loyaltyId, points: n, action: fd.action, reason: fd.reason, confirmDuplicate: dup }, k); reloadFresh(); } }) }, icon("reward"), "Credit"));
     }
-    if (can("owner") && c.status !== "anonymised") out.push(h("button", { class: "btn2 danger", type: "button", onclick: () => eraseFlow(key) }, "Erase customer"));
+    if (canAct("owner") && c.status !== "anonymised") out.push(h("button", { class: "btn2 danger", type: "button", onclick: () => eraseFlow(key) }, "Erase customer"));
     return out;
   }
   async function eraseFlow(key) {
@@ -377,15 +380,15 @@
     const sh = p.shopify, L = p.loyalty, R = p.retained;
     const lines = [h("p", {}, "This permanently removes personal data. It cannot be undone."),
       h("ul", { class: "notes" },
-        h("li", {}, sh ? (sh.method === "customerDelete" ? "Shopify: customer deleted (no orders, so Shopify allows deletion)." : sh.method === "customerRequestDataErasure" ? "Shopify: has " + sh.numberOfOrders + " order(s). Shopify only allows a data-erasure request, which this app is not yet permitted to send. Nothing will be changed." : "Shopify: not found (already deleted).") : "Shopify: unavailable."),
-        h("li", {}, !L ? "Loyalty: no membership record." : sh && sh.method === "customerRequestDataErasure" ? "Loyalty: not changed. Shopify must erase the customer first; its customers/redact notice then queues the loyalty anonymisation." : (() => { const t = Object.entries(L.deleted).filter(([, n]) => n).map(([k, n]) => k.replace(/_/g, " ") + " (" + n + ")"); return "Loyalty: " + (t.length ? "personal data removed from " + t.join(", ") + "; " : "") + (L.emailRedacted ? "email and profile anonymised." : "profile anonymised."); })()),
+        h("li", {}, sh ? (sh.method === "customerDelete" ? "Shopify: customer deleted (no orders, so Shopify allows deletion)." : sh.method === "customerRequestDataErasure" ? "Shopify: has " + sh.numberOfOrders + " order(s), so a data-erasure request is sent to Shopify. Shopify completes it on its own schedule and then confirms; the status stays “Pending at Shopify” until then." : "Shopify: not found (already deleted).") : "Shopify: unavailable."),
+        h("li", {}, !L ? "Loyalty: no membership record." : sh && sh.method === "customerRequestDataErasure" ? "Loyalty: anonymised automatically when Shopify confirms the erasure (never before)." : (() => { const t = Object.entries(L.deleted).filter(([, n]) => n).map(([k, n]) => k.replace(/_/g, " ") + " (" + n + ")"); return "Loyalty: " + (t.length ? "personal data removed from " + t.join(", ") + "; " : "") + (L.emailRedacted ? "email and profile anonymised." : "profile anonymised."); })()),
         h("li", {}, "Retained by law and for audit: " + ntxt(R.ledgerEntries) + " ledger entries (balance " + ntxt(R.pointsBalance) + " points), " + ntxt(R.issuedVouchers) + " issued voucher(s), audit history and erasure requests."))];
-    const blocked = sh && sh.method === "customerRequestDataErasure";
+    const blocked = false;
     actionDialog({ title: blocked ? "Erasure not available yet" : "Erase customer", intro: lines, danger: !blocked, info: blocked, typed: blocked ? null : p.confirmPhrase, confirm: blocked ? "Close" : "Erase permanently",
-      submit: async (_fd, k) => { if (blocked) return; await apiPost("/console/c360/" + encodeURIComponent(key) + "/erasure", { confirm: p.confirmPhrase }, k); location.hash = "#/customers?fresh=1"; } });
+      submit: async (_fd, k) => { if (blocked) return; const r = await apiPost("/console/c360/" + encodeURIComponent(key) + "/erasure", { confirm: p.confirmPhrase }, k); say(r.status === "pending_shopify" ? "Erasure requested — pending at Shopify." : "Erasure completed."); location.hash = r.status === "pending_shopify" ? "#/operations" : "#/customers?fresh=1"; } });
   }
   function deliveryConfirm(c, key) {
-    if (!can("owner", "manager")) return null;
+    if (!canAct("owner", "manager")) return null;
     const open = c.purchases.orders.filter((o) => o.v4 && !o.v4.deliveredAt && o.delivery !== "delivered_verified" && !o.cancelledAt);
     if (!open.length) return null;
     return h("div", { class: "panel section" }, h("h3", {}, "Confirm delivery"), h("p", { class: "small muted" }, "Only when delivery is verified outside the carrier feed (for example a signed receipt). V4 points still mature 30 days after the delivery date."),
@@ -398,13 +401,13 @@
     const d = await api("/console/staff");
     const role = (s) => h("span", { class: "chip " + (s.role === "owner" ? "gold" : s.role === "manager" ? "info" : "ghost") }, ROLE_LBL[s.role]);
     const acts = (s) => h("div", { class: "rowacts" },
-      s.id === S.me.staffId ? h("span", { class: "muted small" }, "You") : [
+      s.id === S.me.staffId ? h("span", { class: "muted small" }, "You") : !S.me.operationsEnabled ? h("span", { class: "muted small" }, "Read-only") : [
         s.active ? h("button", { class: "btn2 sm", type: "button", onclick: (e) => { e.stopPropagation(); actionDialog({ title: "Change role · " + s.displayName, intro: "Takes effect on their next request. Permissions are enforced by the server.",
           fields: [{ name: "role", label: "Role", type: "select", value: s.role, options: [["owner", "Owner"], ["manager", "Manager"], ["support", "Support"]] }], confirm: "Change role", submit: async (fd, k) => { await apiPost("/console/staff/" + s.id, { role: fd.role }, k); route(); } }); } }, "Role") : null,
         h("button", { class: "btn2 sm" + (s.active ? " danger" : ""), type: "button", onclick: (e) => { e.stopPropagation(); actionDialog({ title: (s.active ? "Deactivate " : "Reactivate ") + s.displayName, danger: s.active, typed: s.active ? "DEACTIVATE" : null,
           intro: s.active ? "Access ends immediately: their next request is refused, even with a valid session. Their audit history is kept." : "They regain access at their next sign-in. Two-step verification is still required.",
           confirm: s.active ? "Deactivate" : "Reactivate", submit: async (_fd, k) => { await apiPost("/console/staff/" + s.id, { active: !s.active }, k); route(); } }); } }, s.active ? "Deactivate" : "Reactivate")]);
-    render(head("Staff", h("button", { class: "btn2", type: "button", onclick: () => actionDialog({ title: "Add staff member",
+    render(head("Staff", !S.me.operationsEnabled ? h("span", { class: "chip ghost" }, "Read-only") : h("button", { class: "btn2", type: "button", onclick: () => actionDialog({ title: "Add staff member",
         intro: "First invite the email in Supabase Auth (Authentication → Users). They set a password and must enrol an authenticator app at first sign-in.",
         fields: [{ name: "email", label: "Email", type: "email" }, { name: "displayName", label: "Name" }, { name: "role", label: "Role", type: "select", value: "support", options: [["support", "Support"], ["manager", "Manager"], ["owner", "Owner"]] }], confirm: "Add staff member",
         submit: async (fd, k) => { await apiPost("/console/staff", fd, k); route(); } }) }, icon("staff"), "Add staff")),
@@ -414,17 +417,21 @@
         { t: "Status", v: (s) => h("span", { class: "chip " + (s.active ? "ok" : "ghost") }, s.active ? "Active" : "Inactive") }, { t: "Last sign-in", sm: 1, v: (s) => date(s.lastSignInAt) }, { t: "Actions", v: acts }], d.staff, null, { empty: "No staff yet." }));
   }
   async function operationsView() {
-    const b = await api("/benefit-requests"); let f = null; if (can("owner", "manager")) { try { f = await api("/fraud-review"); } catch { f = null; } }
+    const b = await api("/benefit-requests"); let f = null, er = null; if (can("owner")) { try { er = await api("/console/erasure-requests"); } catch { er = null; } } if (can("owner", "manager")) { try { f = await api("/fraud-review"); } catch { f = null; } }
     const NEXT = { requested: ["confirmed", "declined", "cancelled"], confirmed: ["fulfilled", "cancelled"] };
     const LBL = { confirmed: "Confirm", fulfilled: "Mark fulfilled", declined: "Decline", cancelled: "Cancel" };
     const st = (s) => h("span", { class: "chip " + ({ requested: "warn", confirmed: "info", fulfilled: "ok", declined: "bad", cancelled: "ghost" }[s] || "ghost") }, s);
-    const acts = (r) => h("div", { class: "rowacts" }, (NEXT[r.status] || []).map((to) => h("button", { class: "btn2 sm" + (to === "declined" || to === "cancelled" ? " danger" : ""), type: "button", onclick: () => actionDialog({ title: LBL[to] + " · " + r.benefitName,
+    const acts = (r) => h("div", { class: "rowacts" }, (S.me.operationsEnabled ? NEXT[r.status] || [] : []).map((to) => h("button", { class: "btn2 sm" + (to === "declined" || to === "cancelled" ? " danger" : ""), type: "button", onclick: () => actionDialog({ title: LBL[to] + " · " + r.benefitName,
       intro: "Request from customer " + r.customerId.slice(0, 8) + "… made " + day(r.requestedAt) + ". The change is recorded in the audit history.", fields: [{ name: "reason", label: "Note (optional)", type: "text", required: false }], confirm: LBL[to], danger: to === "declined" || to === "cancelled",
       submit: async (fd, k, dup) => { await apiPost("/benefit-requests/" + r.id + "/transition", { status: to, ...(fd.reason ? { reason: fd.reason } : {}), confirmDuplicate: dup }, k); route(); } }) }, LBL[to])));
     const cols = [{ t: "Benefit", v: (r) => r.benefitName }, { t: "Status", v: (r) => st(r.status) }, { t: "Requested", v: (r) => day(r.requestedAt) }, { t: "Customer", sm: 1, v: (r) => h("span", { class: "mono" }, r.customerId.slice(0, 8) + "…") }];
     render(head("Operations"),
       h("div", { class: "section" }, h("h2", {}, "Benefit requests · open"), table([...cols, { t: "Actions", v: acts }], b.open, null, { empty: "No open requests." })),
       h("div", { class: "section" }, h("h2", {}, "Benefit requests · closed"), table([...cols, { t: "Closed", sm: 1, v: (r) => day(r.statusChangedAt) }], b.closed.slice(0, 50), null, { empty: "No closed requests." })),
+      er ? h("div", { class: "section" }, h("h2", {}, "Erasure requests"), h("p", { class: "small muted" }, "Completed only after the personal data is actually removed. Pending at Shopify means Shopify accepted the request and has not confirmed yet."),
+        table([{ t: "Requested", v: (x) => date(x.requestedAt) }, { t: "Status", v: (x) => h("span", { class: "chip " + ({ received: "warn", in_progress: "warn", pending_shopify: "info", completed: "ok", failed: "bad", rejected: "ghost" }[x.status] || "ghost") }, ({ received: "Requested", in_progress: "In progress", pending_shopify: "Pending at Shopify", completed: "Completed", failed: "Failed", rejected: "Rejected" })[x.status] || x.status) },
+          { t: "Source", sm: 1, v: (x) => ({ operator: "Management Suite", shopify_redaction: "Shopify", portal: "Customer portal" })[x.source] || x.source }, { t: "Shopify customer", sm: 1, v: (x) => h("span", { class: "mono" }, x.shopifyId || "—") },
+          { t: "Completed", v: (x) => date(x.completedAt) }, { t: "Detail", sm: 1, v: (x) => (x.detail && (x.detail.error || (x.detail.shopify && x.detail.shopify.join && x.detail.shopify.join("; ")))) || "—" }], er.requests, null, { empty: "No erasure requests." })) : null,
       f ? h("div", { class: "section" }, h("h2", {}, "Referral & reward review"), h("p", { class: "small muted" }, "Read-only review of staged referral rewards and redemptions. Reverse a reward with a signed points adjustment on the customer’s profile."),
         h("div", { class: "cols" }, table([{ t: "Referral", v: (x) => h("span", { class: "mono" }, x.id.slice(0, 8)) }, { t: "Status", v: (x) => x.status.replace(/_/g, " ") }, { t: "Points", n: 1, v: (x) => int(x.amount) }, { t: "When", sm: 1, v: (x) => day(x.timestamp) }], f.referrals, (x) => { location.hash = "#/customer/l:" + x.customerId; }, { empty: "No referrals." }),
           table([{ t: "Reward", v: (x) => x.rewardId.replace(/_/g, " ") }, { t: "Status", v: (x) => x.status }, { t: "Points", n: 1, v: (x) => int(x.amount) }, { t: "When", sm: 1, v: (x) => day(x.timestamp) }], f.redemptions, (x) => { location.hash = "#/customer/l:" + x.customerId; }, { empty: "No redemptions." }))) : null);

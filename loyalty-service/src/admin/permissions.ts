@@ -34,6 +34,7 @@ export const ADMIN_PERMISSIONS: Readonly<Record<string, readonly StaffRole[]>> =
   "POST /v1/admin/console/staff": OWNER,
   "POST /v1/admin/console/staff/:id": OWNER,
   "GET /v1/admin/console/c360/:key/erasure": OWNER,
+  "GET /v1/admin/console/erasure-requests": OWNER,
   "POST /v1/admin/console/c360/:key/erasure": OWNER,
   "GET /v1/admin/analytics": OWNER_MANAGER,
   "GET /v1/admin/fraud-review": OWNER_MANAGER,

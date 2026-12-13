@@ -77,6 +77,14 @@ export const PUBLIC_SCHEMA_INVENTORY: readonly PublicRelation[] = [
     apiAccess: "none",
     note: "Console allow-list: staff email, display name and server-side role (owner/manager/support).",
   },
+  {
+    name: "staff_operation_keys",
+    kind: "table",
+    createdBy: "1789200000000_operation-keys-erasure-sync.ts",
+    data: "operational",
+    apiAccess: "none",
+    note: "Durable idempotency keys for staff financial operations, reserved in the ledger transaction.",
+  },
   // -- THE ATHOOR PRIVILEGE V4.0 ---------------------------------------------
   {
     name: "v4_orders",

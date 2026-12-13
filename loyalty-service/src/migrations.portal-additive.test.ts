@@ -606,6 +606,7 @@ const PRIVILEGE_V4_MIGRATIONS: readonly string[] = [
 const CONSOLE_MIGRATIONS: readonly string[] = [
   "1788000000000_staff-members.ts",
   "1789000000000_audit-staff-change.ts",
+  "1789200000000_operation-keys-erasure-sync.ts",
 ];
 
 let portalFilenames: string[];
