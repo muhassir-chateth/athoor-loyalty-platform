@@ -151,7 +151,7 @@ export function reviewDiscounts(cfg: FinanceConfig, discounts: readonly ShopifyD
     });
     if (lowest.some((l) => l.warning === "below_minimum")) flags.push("sells below the approved minimum price");
     if (lowest.some((l) => l.warning === "loss")) flags.push("loss-making on at least one product");
-    return { code: d.code, title: d.title, approved: !!hit, reason: hit ? hit[1] : "Not in the approved commercial plan", flags: hit ? flags.filter((f) => f !== "no usage limit" || !/WELCOME675|ATHOOR15/.test(d.code)) : flags, lowestPrices: lowest, used: d.used, endsAt: d.endsAt };
+    return { code: d.code, title: d.title, approved: !!hit, reason: hit ? hit[1] : "Not in the approved commercial plan", flags: hit ? flags.filter((f) => !(f === "no usage limit" && /WELCOME675|ATHOOR15/.test(d.code)) && !(f === "no end date" && d.usageLimit === 1 && !d.allCustomers)) : flags, lowestPrices: lowest, used: d.used, endsAt: d.endsAt };
   });
 }
 
