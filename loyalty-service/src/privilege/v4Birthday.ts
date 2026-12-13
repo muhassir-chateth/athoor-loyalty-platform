@@ -17,11 +17,32 @@
  * purchase points (v4Order.ts) while counting towards the member's circle.
  *
  * Inactive unless BIRTHDAY_REWARD_ENABLED=true AND the V4 rule version is
- * active. Issuing a code sends nothing; the birthday email is a separate,
- * owner-approved send.
+ * active. Issuing a code sends nothing by itself.
+ *
+ * Exactly once per member per year, even across crashes and retries:
+ *   - the code is DERIVED from (customer, year), so a retry reproduces the same code;
+ *   - an existing Shopify code is ADOPTED instead of creating a second one;
+ *   - the year is claimed in birthday_grants inside the same transaction, which
+ *     commits only after the code, the customer's stored state and the tag succeed.
+ * Notification (zero extra cost): after issuance the member receives the tag
+ * `athoor-birthday-YYYY`. A Shopify Flow "Customer tags added" workflow can send ONE
+ * Shopify Messaging marketing email to members subscribed to email marketing (Flow's
+ * marketing-email action does not send to unsubscribed customers). Shopify fires the
+ * trigger only when the tag is newly added, so a retry cannot send twice. The email
+ * links to the member's account, where the code is shown. Every member also sees the
+ * code in their account, whatever their marketing choice.
  */
+export const BIRTHDAY_TAG_PREFIX = "athoor-birthday-";
+/** The code for a member's birthday year: BDAY-XXXX-XXXX, stable for (customer, year). */
+export function birthdayCodeFor(customerId: string, year: number): string {
+  const h = createHash("sha256").update(`athoor-birthday:${customerId}:${year}`).digest();
+  let out = "";
+  for (let i = 0; i < 8; i++) out += CODE_ALPHABET[h[i]! % CODE_ALPHABET.length];
+  return `BDAY-${out.slice(0, 4)}-${out.slice(4)}`;
+}
 import type { Queryable } from "../ledger/repository.js";
-import { generateCandidateCode } from "../redemption/discountCodeFormat.js";
+import { createHash } from "node:crypto";
+import { CODE_ALPHABET } from "../redemption/discountCodeFormat.js";
 import { windowOpenDateFor } from "../profile/birthday.js";
 import { singleBottleRules, type EligibleVariant } from "./v4Redemption.js";
 
@@ -55,6 +76,15 @@ export function buildBirthdayDiscountInput(i: { code: string; customerGid: strin
     },
   };
 }
+/** The Europe/London calendar date (YYYY-MM-DD) of an instant. */
+export function londonDate(d: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+/** YYYY-MM-DD plus n calendar days. */
+export function addDaysYmd(ymd: string, n: number): string {
+  const d = new Date(`${ymd}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
 /** London midnight of a YYYY-MM-DD date. */
 function londonMidnight(ymd: string): Date {
   const utc = new Date(`${ymd}T00:00:00Z`);
@@ -66,13 +96,16 @@ function londonMidnight(ymd: string): Date {
 export interface BirthdayGateway {
   eligibleVariants(skus: readonly string[]): Promise<EligibleVariant[]>;
   createBirthdayCode(input: ReturnType<typeof buildBirthdayDiscountInput>): Promise<string>;
-  writeState(shopifyCustomerId: string, state: { code: string; starts_at: string; expires_at: string; amount_pence: number; min_eligible_pence: number }): Promise<void>;
+  /** The id of an existing discount with this code, or null. */
+  findBirthdayCode(code: string): Promise<string | null>;
+  /** Adds the yearly notification tag (idempotent in Shopify). */
+  tagBirthday(shopifyCustomerId: string, tag: string): Promise<void>;
+  writeState(shopifyCustomerId: string, state: { code: string; starts_at: string; expires_at: string; last_valid_date: string; amount_pence: number; min_eligible_pence: number }): Promise<void>;
 }
 export interface BirthdayDeps {
   transactor: { transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T> };
   gateway: BirthdayGateway;
   now?: () => Date;
-  random?: (max: number) => number;
 }
 
 /** Issues this year's code to every member whose birthday window is open and who has none yet. */
@@ -89,8 +122,10 @@ export async function runBirthdayRewards(deps: BirthdayDeps, limit = 200): Promi
   let failed = 0;
   for (const c of candidates.rows) {
     for (const y of [year, year - 1]) {
-      const start = londonMidnight(windowOpenDateFor({ month: c.birth_month, day: c.birth_day }, y));
-      const end = new Date(start.getTime() + BIRTHDAY_VALID_DAYS * DAY);
+      const startYmd = windowOpenDateFor({ month: c.birth_month, day: c.birth_day }, y);
+      const start = londonMidnight(startYmd);
+      // 30 calendar days in London time, ending at London midnight (correct across BST changes).
+      const end = londonMidnight(addDaysYmd(startYmd, BIRTHDAY_VALID_DAYS));
       if (now < start || now >= end) continue;
       variants ??= await deps.gateway.eligibleVariants(singleBottleRules.map((r) => r.sku));
       if (variants.length === 0) return { issued, checked: candidates.rows.length, failed };
@@ -99,9 +134,12 @@ export async function runBirthdayRewards(deps: BirthdayDeps, limit = 200): Promi
       try { done = await deps.transactor.transaction(async (tx) => {
         const claim = await tx.query(`INSERT INTO birthday_grants (customer_id, grant_year) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING 1`, [c.id, y]);
         if ((claim.rowCount ?? claim.rows.length) === 0) return false;
-        const code = "BDAY-" + generateCandidateCode(deps.random).slice(4);
-        await deps.gateway.createBirthdayCode(buildBirthdayDiscountInput({ code, customerGid: `gid://shopify/Customer/${c.shopify_customer_id}`, variantGids: variants!.map((v) => v.gid), startsAt: start, endsAt: end }));
-        await deps.gateway.writeState(c.shopify_customer_id, { code, starts_at: start.toISOString(), expires_at: end.toISOString(), amount_pence: BIRTHDAY_AMOUNT_PENCE, min_eligible_pence: BIRTHDAY_MIN_ELIGIBLE_PENCE });
+        const code = birthdayCodeFor(c.id, y);
+        if (!(await deps.gateway.findBirthdayCode(code))) {
+          await deps.gateway.createBirthdayCode(buildBirthdayDiscountInput({ code, customerGid: `gid://shopify/Customer/${c.shopify_customer_id}`, variantGids: variants!.map((v) => v.gid), startsAt: start, endsAt: end }));
+        }
+        await deps.gateway.writeState(c.shopify_customer_id, { code, starts_at: start.toISOString(), expires_at: end.toISOString(), last_valid_date: londonDate(new Date(end.getTime() - 1)), amount_pence: BIRTHDAY_AMOUNT_PENCE, min_eligible_pence: BIRTHDAY_MIN_ELIGIBLE_PENCE });
+        await deps.gateway.tagBirthday(c.shopify_customer_id, `${BIRTHDAY_TAG_PREFIX}${y}`);
         return true;
       }); } catch { failed += 1; }
       if (done) issued += 1;
@@ -120,6 +158,15 @@ export function shopifyBirthdayGateway(request: Requester, eligibleVariants: Bir
       const p = (r.data as { discountCodeBasicCreate?: { codeDiscountNode?: { id: string } | null; userErrors?: Array<{ message: string }> } })?.discountCodeBasicCreate;
       if (!p?.codeDiscountNode || (p.userErrors?.length ?? 0) > 0) throw new Error("discountCodeBasicCreate: " + (p?.userErrors ?? []).map((e) => e.message).join("; "));
       return p.codeDiscountNode.id;
+    },
+    async findBirthdayCode(code) {
+      const r = await request(`query($c: String!){ codeDiscountNodeByCode(code: $c){ id } }`, { c: code });
+      return (r.data as { codeDiscountNodeByCode?: { id: string } | null })?.codeDiscountNodeByCode?.id ?? null;
+    },
+    async tagBirthday(id, tag) {
+      const r = await request(`mutation($id: ID!, $t: [String!]!){ tagsAdd(id: $id, tags: $t){ userErrors{ message } } }`, { id: `gid://shopify/Customer/${id}`, t: [tag] });
+      const errs = (r.data as { tagsAdd?: { userErrors?: Array<{ message: string }> } })?.tagsAdd?.userErrors ?? [];
+      if (errs.length) throw new Error("tagsAdd: " + errs.map((e) => e.message).join("; "));
     },
     async writeState(id, state) {
       const r = await request(`mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ userErrors{ message } } }`,

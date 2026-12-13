@@ -1,0 +1,28 @@
+<!-- Shopify Messaging → custom-coded email. Subject: A birthday gift from Athoor · Preheader: £6.75 off one full-price bottle, for the next 30 days.
+     Marketing email: sent only to members subscribed to email marketing (Flow marketing-email action). Contains no code; the code is shown in the member's account. -->
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only">
+<title>A birthday gift from Athoor</title></head>
+<body style="margin:0;padding:0;background:#F6F1E8;">
+<span style="display:none!important;opacity:0;color:transparent;max-height:0;overflow:hidden;">£6.75 off one full-price bottle, for the next 30 days.</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F6F1E8;"><tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FBF8F3;border:1px solid #E6DCC8;">
+<tr><td align="center" style="padding:36px 32px 8px;font-family:Georgia,'Times New Roman',serif;">
+  <p style="margin:0;font-size:10.5px;letter-spacing:.26em;text-transform:uppercase;color:#84692d;font-family:'Helvetica Neue',Arial,sans-serif;">The Athoor Privilege</p>
+  <h1 style="margin:14px 0 0;font-size:28px;font-weight:400;line-height:1.25;color:#1a1a1a;">A birthday gift from Athoor</h1>
+  <p style="margin:8px 0 0;font-style:italic;font-size:15px;color:#5c5750;">With our warmest wishes{% if customer.first_name != blank %}, {{ customer.first_name }}{% endif %}.</p>
+</td></tr>
+<tr><td style="padding:20px 40px 4px;font-family:'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:1.6;color:#1a1a1a;">
+  <p style="margin:0 0 14px;">To celebrate your birthday, we have reserved a privilege for you: <strong>£6.75 off one full-price bottle</strong> of your choice, for the next 30 days.</p>
+  <p style="margin:0;">Your personal code is waiting in your account.</p>
+</td></tr>
+<tr><td align="center" style="padding:24px 32px 8px;">
+  <a href="{{ shop.url }}/pages/my-athoor-rewards#athoor-birthday" style="display:inline-block;padding:12px 28px;border:1px solid #B8960C;border-radius:22px;color:#1a1a1a;text-decoration:none;font-family:'Helvetica Neue',Arial,sans-serif;font-size:11px;letter-spacing:.22em;text-transform:uppercase;">View my birthday privilege</a>
+</td></tr>
+<tr><td style="padding:20px 40px 32px;font-family:'Helvetica Neue',Arial,sans-serif;font-size:12px;line-height:1.55;color:#6b655c;">
+  <p style="margin:0;">One use, on a single full-price bottle with £45 or more of single bottles in your bag. Not valid on collections or sets, and it does not combine with other offers or points rewards. Orders using it do not earn points. Complimentary delivery still applies.</p>
+  <p style="margin:14px 0 0;text-align:center;font-size:9.5px;letter-spacing:.32em;text-transform:uppercase;color:#84692d;">Discover &middot; Experience &middot; Belong</p>
+</td></tr>
+</table>
+<p style="margin:16px 0 0;font-family:'Helvetica Neue',Arial,sans-serif;font-size:11px;color:#9a9288;">MY ATHOOR LONDON · You receive this because you subscribed to our emails. {{ unsubscribe_link }}</p>
+</td></tr></table></body></html>

@@ -298,14 +298,24 @@ d("THE ATHOOR PRIVILEGE V4.0 — live lifecycle on Postgres", () => {
     const now = new Date("2027-03-10T12:00:00Z");
     await q("INSERT INTO customer_birthdays (customer_id, birth_month, birth_day) VALUES ($1, 3, 1)", [id]);
     const made: Array<Record<string, unknown>> = [];
-    const gw = (fail = false): BirthdayGateway => ({
+    const shopCodes = new Map<string, string>();
+    const tags: Array<[string, string]> = [];
+    const gw = (fail: "none" | "create" | "afterCreate" = "none"): BirthdayGateway => ({
       eligibleVariants: async (skus) => skus.map((s, i) => ({ gid: `gid://shopify/ProductVariant/${i + 1}`, sku: s })),
-      createBirthdayCode: async (input) => { if (fail) throw new Error("shopify down"); made.push(input as never); return "gid://shopify/DiscountCodeNode/1"; },
-      writeState: async () => {},
+      findBirthdayCode: async (code) => shopCodes.get(code) ?? null,
+      createBirthdayCode: async (input) => { if (fail === "create") throw new Error("shopify down"); made.push(input as never); shopCodes.set(input.code, `gid://shopify/DiscountCodeNode/${shopCodes.size + 1}`); return shopCodes.get(input.code)!; },
+      writeState: async () => { if (fail === "afterCreate") throw new Error("metafield write failed"); },
+      tagBirthday: async (cid, tag) => { tags.push([cid, tag]); },
     });
-    expect((await runBirthdayRewards({ transactor, gateway: gw(true), now: () => now })).failed).toBeGreaterThanOrEqual(1);
+    expect((await runBirthdayRewards({ transactor, gateway: gw("create"), now: () => now })).failed).toBeGreaterThanOrEqual(1);
     expect(await q("SELECT 1 FROM birthday_grants WHERE customer_id=$1", [id])).toHaveLength(0);
+    // Crash AFTER Shopify created the code: nothing is claimed, no tag, and the retry adopts the same code.
+    expect((await runBirthdayRewards({ transactor, gateway: gw("afterCreate"), now: () => now })).failed).toBeGreaterThanOrEqual(1);
+    expect(await q("SELECT 1 FROM birthday_grants WHERE customer_id=$1", [id])).toHaveLength(0);
+    expect(tags.filter(([cid]) => cid === String(c))).toHaveLength(0);
     expect((await runBirthdayRewards({ transactor, gateway: gw(), now: () => now })).issued).toBeGreaterThanOrEqual(1);
+    // exactly one code ever created for this member and year, and one notification tag
+    expect(tags.filter(([cid]) => cid === String(c))).toEqual([[String(c), "athoor-birthday-2027"]]);
     expect((await runBirthdayRewards({ transactor, gateway: gw(), now: () => now })).issued).toBe(0);
     const mine = made.filter((m) => JSON.stringify(m).includes(`Customer/${c}"`));
     expect(mine).toHaveLength(1);
@@ -315,7 +325,7 @@ d("THE ATHOOR PRIVILEGE V4.0 — live lifecycle on Postgres", () => {
     expect(d.customerBuys).toBeUndefined();
     expect(d.customerGets.items.products.productVariantsToAdd).toHaveLength(3);
     expect(d.startsAt).toBe("2027-03-01T00:00:00.000Z");
-    expect(d.endsAt).toBe("2027-03-31T00:00:00.000Z");
+    expect(d.endsAt).toBe("2027-03-30T23:00:00.000Z"); // London midnight 31 Mar (BST): exactly 30 calendar days
     expect(d.combinesWith).toEqual({ orderDiscounts: false, productDiscounts: false, shippingDiscounts: true });
     // outside the window: nothing
     const c2 = ++seq; await paid(c2, [line("MAL-OLM-50ML", "45.00")]); const id2 = await local(c2);

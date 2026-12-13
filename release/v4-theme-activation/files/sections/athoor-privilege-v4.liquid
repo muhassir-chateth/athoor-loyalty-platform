@@ -97,6 +97,19 @@
         <div class="apv4__codes" data-apv4="codes" hidden></div>
       </div>
 
+      {%- assign bday = lm.birthday_reward.value -%}
+      {%- if bday.code != blank and bday.expires_at != blank -%}
+        {%- assign bday_end = bday.expires_at | date: '%s' | plus: 0 -%}
+        {%- assign now_s = 'now' | date: '%s' | plus: 0 -%}
+        {%- if now_s < bday_end -%}
+      <div class="apv4__block apv4__birthday" id="athoor-birthday">
+        <h2 class="apv4__h2">Your birthday privilege</h2>
+        <p class="apv4__p">With our warmest wishes: £6.75 off one full-price bottle, valid until {{ bday.last_valid_date | date: '%-d %B %Y' }}.</p>
+        <p class="apv4__chip"><span class="apv4__code" aria-label="Birthday code">{{ bday.code }}</span></p>
+        <p class="apv4__fine">One use, on a single full-price bottle with £45 or more of single bottles in your bag. It does not combine with other offers or points rewards and does not earn points. Complimentary delivery still applies.</p>
+      </div>
+        {%- endif -%}
+      {%- endif -%}
       {%- if legacy > 0 -%}
       <div class="apv4__block apv4__legacy">
         <h2 class="apv4__h2">Your earlier points</h2>
