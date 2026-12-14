@@ -45,6 +45,8 @@
  * {@link Queryable}. Every path is unit-tested against a fake client + fake DB,
  * so no live Shopify Admin API is called during verification.
  */
+import { isV4Active } from "../privilege/ruleVersion.js";
+import { v4Summary } from "../privilege/v4Earning.js";
 import { computeBalance, computeSpendableBalance } from "../ledger/balance.js";
 import type { Queryable } from "../ledger/repository.js";
 import { buildTierSummary, normalizeTier, type Tier } from "../tier/tier.js";
@@ -106,6 +108,13 @@ export interface CacheSnapshot {
   referralCode: string | null;
   /** When the snapshot was computed (ISO 8601) → `loyalty.updated_at`. */
   computedAt: string;
+  /**
+   * THE ATHOOR PRIVILEGE V4.0 display fields, present only while the V4 rule
+   * version is active: available new points (`loyalty.v4_points`), pending
+   * points awaiting delivery + 30 days (`loyalty.v4_pending`) and the protected
+   * legacy balance (`loyalty.legacy_points`).
+   */
+  v4?: { available: number; pending: number; legacy: number };
 }
 
 /** A single Shopify metafield value to write under {@link LOYALTY_METAFIELD_NAMESPACE}. */
@@ -240,6 +249,14 @@ export function snapshotToMetafields(snapshot: CacheSnapshot): MetafieldValue[] 
   // tell "no code yet" from "code available" and show a neutral placeholder
   // instead of inventing one. `referral_code` is already in
   // LOYALTY_METAFIELD_KEYS, so the M0 export/rollback treatment is unchanged.
+  if (snapshot.v4) {
+    fields.push(
+      { namespace: ns, key: "rule_version", type: "single_line_text_field", value: "GB-privilege-4.0" },
+      { namespace: ns, key: "v4_points", type: "number_integer", value: String(snapshot.v4.available) },
+      { namespace: ns, key: "v4_pending", type: "number_integer", value: String(snapshot.v4.pending) },
+      { namespace: ns, key: "legacy_points", type: "number_integer", value: String(snapshot.v4.legacy) },
+    );
+  }
   const referralCode = snapshot.referralCode?.trim();
   if (referralCode) {
     fields.push({
@@ -409,6 +426,10 @@ export async function deriveCacheSnapshot(
     referralCode: row.referral_code?.trim() ? row.referral_code.trim() : null,
     computedAt: asOf.toISOString(),
   };
+  if (isV4Active()) {
+    const v4 = await v4Summary(db, customerId, asOf);
+    snapshot.v4 = { available: v4.availableNewPoints, pending: v4.pendingPoints, legacy: v4.legacyPoints };
+  }
 
   return { shopifyCustomerId: row.shopify_customer_id, snapshot };
 }

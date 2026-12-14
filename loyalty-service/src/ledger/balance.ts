@@ -162,12 +162,35 @@ export async function computeBalance(customerId: string, executor: Queryable): P
   return parseIntegerColumn(result.rows[0]?.balance ?? 0, "balance");
 }
 
+/**
+ * Lot pools. `undefined` = every lot (the behaviour before V4, unchanged).
+ * While THE ATHOOR PRIVILEGE V4.0 is active, legacy rewards draw only on legacy
+ * lots and V4 rewards only on V4 lots, so no point can be spent under both
+ * catalogues (owner specification v4.0 §3, Phase 6 item 55).
+ */
+export type LotPool = "legacy" | "v4";
 const SPENDABLE_SQL = `
   SELECT COALESCE(SUM(remaining_points), 0)::text AS spendable
   FROM point_lots
   WHERE customer_id = $1
     AND remaining_points > 0
     AND (expires_at IS NULL OR expires_at > $2)
+`;
+const SPENDABLE_LEGACY_SQL = `
+  SELECT COALESCE(SUM(remaining_points), 0)::text AS spendable
+  FROM point_lots
+  WHERE customer_id = $1
+    AND remaining_points > 0
+    AND (expires_at IS NULL OR expires_at > $2)
+    AND rule_version IS NULL
+`;
+const SPENDABLE_V4_SQL = `
+  SELECT COALESCE(SUM(remaining_points), 0)::text AS spendable
+  FROM point_lots
+  WHERE customer_id = $1
+    AND remaining_points > 0
+    AND (expires_at IS NULL OR expires_at > $2)
+    AND rule_version = 'GB-privilege-4.0'
 `;
 
 /**
@@ -186,8 +209,12 @@ export async function computeSpendableBalance(
   customerId: string,
   executor: Queryable,
   asOf: Date = new Date(),
+  pool?: LotPool,
 ): Promise<number> {
-  const result = await executor.query<{ spendable: string }>(SPENDABLE_SQL, [customerId, asOf]);
+  const result = await executor.query<{ spendable: string }>(
+    pool === "legacy" ? SPENDABLE_LEGACY_SQL : pool === "v4" ? SPENDABLE_V4_SQL : SPENDABLE_SQL,
+    [customerId, asOf],
+  );
   return parseIntegerColumn(result.rows[0]?.spendable ?? 0, "spendable");
 }
 
@@ -283,6 +310,26 @@ const SELECT_CONSUMABLE_LOTS_SQL = `
   ORDER BY earned_at ASC, ctid ASC
   FOR UPDATE
 `;
+const SELECT_CONSUMABLE_LEGACY_LOTS_SQL = `
+  SELECT id, remaining_points, earned_at, expires_at
+  FROM point_lots
+  WHERE customer_id = $1
+    AND remaining_points > 0
+    AND (expires_at IS NULL OR expires_at > $2)
+    AND rule_version IS NULL
+  ORDER BY earned_at ASC, ctid ASC
+  FOR UPDATE
+`;
+const SELECT_CONSUMABLE_V4_LOTS_SQL = `
+  SELECT id, remaining_points, earned_at, expires_at
+  FROM point_lots
+  WHERE customer_id = $1
+    AND remaining_points > 0
+    AND (expires_at IS NULL OR expires_at > $2)
+    AND rule_version = 'GB-privilege-4.0'
+  ORDER BY earned_at ASC, ctid ASC
+  FOR UPDATE
+`;
 
 const DECREMENT_LOT_SQL = `
   UPDATE point_lots
@@ -319,10 +366,14 @@ export async function consumeLotsFifo(
   amount: number,
   executor: Queryable,
   asOf: Date = new Date(),
+  pool?: LotPool,
 ): Promise<ConsumptionPlan> {
   assertPositiveInteger(amount);
 
-  const result = await executor.query<PointLotRow>(SELECT_CONSUMABLE_LOTS_SQL, [customerId, asOf]);
+  const result = await executor.query<PointLotRow>(
+    pool === "legacy" ? SELECT_CONSUMABLE_LEGACY_LOTS_SQL : pool === "v4" ? SELECT_CONSUMABLE_V4_LOTS_SQL : SELECT_CONSUMABLE_LOTS_SQL,
+    [customerId, asOf],
+  );
 
   const lots: FifoLot[] = result.rows.map((row, index) => ({
     id: row.id,

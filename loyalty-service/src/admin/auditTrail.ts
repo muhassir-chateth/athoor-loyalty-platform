@@ -46,6 +46,8 @@ export const AUDIT_OPERATION_TYPES = [
   // migration 1786600000000_extend-audit-for-redaction, and `redaction.test.ts`
   // asserts the two agree by reading that file.
   "customer_redaction",
+  // Increment 5: staff role/activation/addition (migration 1789000000000_audit-staff-change).
+  "staff_change",
 ] as const;
 
 export type AuditOperationType = (typeof AUDIT_OPERATION_TYPES)[number];

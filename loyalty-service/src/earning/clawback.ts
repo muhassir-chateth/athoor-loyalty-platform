@@ -88,6 +88,7 @@
  * tested against an in-memory {@link Queryable} fake, so live DB verification is
  * deferred to deploy time.
  */
+import { legacyPool } from "../privilege/ruleVersion.js";
 import { z } from "zod";
 import {
   computeSpendableBalance,
@@ -438,7 +439,7 @@ export async function clawback(
   // (5) Negative-balance clamp (Req 4.6, A7). Consume points from lots FIFO so
   // Spendable_Balance and Balance stay consistent; the lots can never go below
   // zero, so consumption is capped at the current spendable balance.
-  const spendable = await computeSpendableBalance(customerId, executor);
+  const spendable = await computeSpendableBalance(customerId, executor, undefined, legacyPool());
   const consumeAmount = Math.min(desired, Math.max(0, spendable));
   const clawbackMagnitude = policy.allowNegative ? desired : consumeAmount;
 
@@ -448,7 +449,7 @@ export async function clawback(
   }
 
   if (consumeAmount > 0) {
-    await consumeLotsFifo(customerId, consumeAmount, executor);
+    await consumeLotsFifo(customerId, consumeAmount, executor, undefined, legacyPool());
   }
 
   // (6) Append exactly one negative clawback entry (Req 4.1/4.2).

@@ -22,6 +22,12 @@ import { PgBossWebhookEnqueuer, WEBHOOK_PROCESS_QUEUE } from "./webhooks/enqueue
 import { LedgerRepository } from "./ledger/repository.js";
 import { PgAuditTrailRecorder } from "./admin/auditTrail.js";
 import { SharedSecretAdminAuthenticator } from "./admin/adminAuth.js";
+import { CompositeAdminAuthenticator, HttpJwksSource, PgStaffDirectory, SupabaseStaffAuthenticator } from "./admin/staffAuth.js";
+import { PgConsoleReadSource } from "./admin/consoleReads.js";
+import { Customer360, PgCustomer360Source } from "./admin/customer360.js";
+import { ExecutiveAnalytics, PgExecutiveSource } from "./admin/executive.js";
+import { CustomerErasure, OperationGuard, PgStaffAdmin, pgTransactor } from "./admin/staffOps.js";
+import { ShopifyCustomerReader } from "./admin/consoleShopify.js";
 import { LedgerAdminAdjustmentService } from "./admin/adjustmentService.js";
 import { PgAdminCustomerLedgerSource } from "./admin/customerView.js";
 import { PgFraudReviewSource } from "./admin/fraudReview.js";
@@ -40,7 +46,7 @@ import { registerWebhookProcessingWorker, type Transactor } from "./worker.js";
 import { DueWorkScheduler, startDueWorkTicker } from "./scheduling/dueWorkScheduler.js";
 import { PgDueWorkStatusSource } from "./scheduling/dueWork.js";
 import { PgLatestBackupSource } from "./reliability/backupRuns.js";
-import { registerExpiryScan } from "./expiry/scheduler.js";
+import { EXPIRY_SCAN_JOB, registerExpiryScan } from "./expiry/scheduler.js";
 import { registerRetentionPurgeJob } from "./privacy/retentionPurge.js";
 import {
   PgBossPreExpiryNotifier,
@@ -74,6 +80,11 @@ import {
 import { PgWishlistWriteStore } from "./routes/wishlist.js";
 import { PgPortalRedemptionSource } from "./routes/redemptions.js";
 import { ShopifyGraphqlTransport } from "./shopify/graphqlClient.js";
+import { isV4Active } from "./privilege/ruleVersion.js";
+import { confirmV4DeliveryManually, runV4Maturity } from "./privilege/v4Earning.js";
+import { shopifyDeliveryEvidence, V4_MATURITY_CRON, V4_MATURITY_JOB } from "./privilege/v4Delivery.js";
+import { shopifyV4Gateway } from "./privilege/v4Redemption.js";
+import { BIRTHDAY_JOB, birthdayRewardEnabled, runBirthdayRewards, shopifyBirthdayGateway } from "./privilege/v4Birthday.js";
 import { PgFragranceProfileDataSource } from "./profile/fragranceProfile.js";
 import { PgPortalVisitRecorder, PgProfilePreferenceStore } from "./routes/profile.js";
 import { buildExportReaders } from "./privacy/exportComposition.js";
@@ -98,6 +109,7 @@ import {
 } from "./admin/benefitRequests.js";
 import { PgDeviceTokenStore } from "./devices/deviceTokens.js";
 import { registerReconciliationJob, runReconciliation } from "./reconciliation/reconcile.js";
+import { shopifyDiscountReader } from "./admin/finance.js";
 import { createStaleAnalyticsRefresher } from "./admin/lazyAnalyticsRefresh.js";
 import { ANALYTICS_REFRESH_JOB } from "./admin/analyticsService.js";
 import { PgAnalyticsDataSource } from "./admin/pgAnalyticsDataSource.js";
@@ -221,6 +233,8 @@ async function main(): Promise<void> {
   // GraphQL queries and nothing else. `app.log` is not available yet, so the
   // degradation reporter is bound lazily below via the mutable `app` reference.
   let purchaseHistoryDegraded: ((err: unknown, customerId: string) => void) | undefined;
+  // One Shopify reader for the staff console (Customer 360 + executive analytics share its 60 s cache).
+  const consoleShopifyReader = config.staffConsole.enabled && adminToken ? new ShopifyCustomerReader(new ShopifyGraphqlTransport(config.shopify.shopDomain, adminToken)) : null;
   const shopifyPurchaseHistory = adminToken
     ? new CachingPurchaseHistorySource(
         new ShopifyGraphqlPurchaseHistorySource(
@@ -477,6 +491,23 @@ async function main(): Promise<void> {
     // Real `POST /v1/redeem` handler (design.md route table; Req 3.2–3.11): the
     // append-only ledger repo, the atomic transactor, and the pg-boss discount-
     // code enqueuer (the queue was created above).
+    // THE ATHOOR PRIVILEGE V4.0 member routes — only when the V4 rule version is
+    // active and Admin access exists (codes are minted in Shopify).
+    v4ConfirmDelivery: isV4Active()
+      ? (orderId: string, deliveredAt: Date, by: string) => confirmV4DeliveryManually(pool, orderId, deliveredAt, by)
+      : undefined,
+    privilegeV4: isV4Active() && adminToken
+      ? {
+          db: pool,
+          redeem: {
+            repo: ledgerRepo,
+            transactor,
+            gateway: shopifyV4Gateway(async (query, variables) => ({
+              data: await new ShopifyGraphqlTransport(config.shopify.shopDomain, adminToken).request(query, variables),
+            })),
+          },
+        }
+      : undefined,
     redeemDeps: {
       repo: ledgerRepo,
       transactor,
@@ -496,7 +527,42 @@ async function main(): Promise<void> {
         return metafieldEnqueuer;
       },
     },
-    adminAuthenticator: new SharedSecretAdminAuthenticator(config.admin.authSecret),
+    // Break-glass shared secret (server-side only, owner-equivalent) + individual
+    // staff logins (Supabase JWT + mandatory TOTP + staff_members) when the
+    // Management Console is enabled for this environment.
+    adminAuthenticator: new CompositeAdminAuthenticator(
+      config.staffConsole.enabled
+        ? new SupabaseStaffAuthenticator({
+            jwks: new HttpJwksSource(`${config.staffConsole.supabaseUrl}/auth/v1/.well-known/jwks.json`),
+            issuer: `${config.staffConsole.supabaseUrl}/auth/v1`,
+            directory: new PgStaffDirectory(pool),
+          })
+        : null,
+      new SharedSecretAdminAuthenticator(config.admin.authSecret),
+    ),
+    consoleReads: config.staffConsole.enabled ? new PgConsoleReadSource(pool) : undefined,
+    // Customer 360: Shopify read via the service's own Admin token (60 s cache) merged with the ledger.
+    customer360: config.staffConsole.enabled
+      ? new Customer360(
+          consoleShopifyReader,
+          new PgCustomer360Source(pool),
+          new PgConsoleReadSource(pool),
+        )
+      : undefined,
+    // Increment 3: executive analytics share the same Shopify reader (one 60 s cache, no extra client).
+    // Increment 5: Owner staff management, idempotent/duplicate-guarded operations, Owner erasure (reuses audit, idempotency, redaction).
+    staffOperationsEnabled: config.staffConsole.enabled && config.staffConsole.operationsEnabled,
+    staffOps: config.staffConsole.enabled ? { admin: new PgStaffAdmin(pool, auditRecorder), guard: new OperationGuard(new PgIdempotencyStore(pool)), erasure: new CustomerErasure(pool, pgTransactor(pool as any), consoleShopifyReader) } : undefined,
+    finance: config.staffConsole.enabled
+      ? {
+          configRaw: () => process.env.FINANCE_MODEL_CONFIG,
+          ...(adminToken ? { discounts: shopifyDiscountReader((q, v) => new ShopifyGraphqlTransport(config.shopify.shopDomain, adminToken).request(q, v)) } : {}),
+        }
+      : undefined,
+    executive: config.staffConsole.enabled ? new ExecutiveAnalytics(consoleShopifyReader, new PgExecutiveSource(pool), new PgConsoleReadSource(pool)) : undefined,
+    consoleStatic: config.staffConsole.enabled
+      ? { supabaseUrl: config.staffConsole.supabaseUrl!, supabaseAnonKey: config.staffConsole.supabaseAnonKey!, environmentLabel: config.shopify.shopDomain.includes("staging") ? "Staging" : "Live" }
+      : undefined,
     // Adjustments/credits change the Balance → refresh the display cache
     // (Req 13.5a), using the same Admin-gated enqueuer.
     adminAdjustmentService: new LedgerAdminAdjustmentService({
@@ -828,7 +894,7 @@ async function main(): Promise<void> {
       return outcome.status === "rewarded" ? { referrerId: outcome.referrerId } : null;
     },
     metafieldEnqueuer,
-    compliance: { db: pool, log: app.log },
+    compliance: { db: pool, log: app.log, autoRedact: config.staffConsole.complianceAutoRedact ? { transactor: pgTransactor(pool as any) } : undefined },
     onCacheEnqueueError: (err, customerId) =>
       app.log.warn(
         { err, customerId },
@@ -851,11 +917,46 @@ async function main(): Promise<void> {
   // publishing to or consuming from it.
   await boss.createQueue(PRE_EXPIRY_NOTIFY_JOB);
   await registerPreExpiryEmailWorker(boss, { provider: new LoggingEmailProvider() });
-  await registerExpiryScan(scheduler, {
-    expiry: { repo: ledgerRepo, transactor },
-    preExpiry: { transactor, notifier: new PgBossPreExpiryNotifier(boss) },
-  });
+  // D-5: under V4 new points never expire and legacy points are frozen at the
+  // switch (scripts/v4/freeze-legacy-expiry.sql), so the expiry scan is not run.
+  if (isV4Active()) {
+    await scheduler.schedule(EXPIRY_SCAN_JOB, "0 2 * * *", async () => {
+      app.log.info("expiry scan skipped: THE ATHOOR PRIVILEGE V4.0 — points do not expire (D-5)");
+    });
+  } else {
+    await registerExpiryScan(scheduler, {
+      expiry: { repo: ledgerRepo, transactor },
+      preExpiry: { transactor, notifier: new PgBossPreExpiryNotifier(boss) },
+    });
+  }
 
+  // (B2) THE ATHOOR PRIVILEGE V4.0 maturity: pending earnings become available
+  // once Shopify shows the order delivered and the 30-day return window after
+  // delivery has passed; first-order referrals are decided at the same moment.
+  if (isV4Active() && adminApiToken) {
+    const transport = new ShopifyGraphqlTransport(shopDomain, adminApiToken);
+    const runMaturity = async () => {
+      const result = await runV4Maturity({
+        repo: ledgerRepo,
+        transactor,
+        delivery: shopifyDeliveryEvidence(transport),
+      });
+      app.log.info({ v4Maturity: { ...result, credited: result.credited.length } }, "V4 maturity run completed");
+      for (const customerId of new Set(result.credited)) {
+        await metafieldEnqueuer?.enqueueMetafieldCache({ customerId }).catch(() => undefined);
+      }
+    };
+    await scheduler.schedule(V4_MATURITY_JOB, V4_MATURITY_CRON, runMaturity);
+    // Birthday £6.75 one-bottle code (D-9): issues codes only; no email is sent. Off by default.
+    if (birthdayRewardEnabled()) {
+      const req = async (query: string, variables: Record<string, unknown>) => ({ data: await transport.request(query, variables) });
+      const v4gw = shopifyV4Gateway(req);
+      await scheduler.schedule(BIRTHDAY_JOB, "30 6 * * *", async () => {
+        const r = await runBirthdayRewards({ transactor, gateway: shopifyBirthdayGateway(req, (skus) => v4gw.eligibleVariants(skus)) });
+        app.log.info({ v4Birthday: r }, "V4 birthday rewards run completed");
+      });
+    }
+  }
   // Retire the analytics cron entry left in `pgboss.schedule` by earlier deploys.
   // This is what stops new jobs being published onto a queue nothing consumes any
   // more (the refresh is read-triggered). Idempotent: a no-op once removed.

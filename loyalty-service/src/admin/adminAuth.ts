@@ -23,6 +23,8 @@
  * hold only in-memory config; no network call is made.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { StaffAuthError } from "./staffAuth.js";
+import { isPermitted } from "./permissions.js";
 
 /**
  * The resolved admin identity an admin handler runs with (design.md →
@@ -32,6 +34,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 export interface AdminCtx {
   adminUserId: string;
   role: "admin";
+  /** Console role (owner | manager | support). Absent only for legacy/test authenticators, treated as owner. */
+  staffRole?: "owner" | "manager" | "support";
+  staffId?: string;
+  staffEmail?: string;
+  staffName?: string;
+  /** How the caller authenticated: an individual staff login, or the server-side break-glass secret. */
+  via?: "staff" | "break_glass";
 }
 
 /**
@@ -181,10 +190,27 @@ export function registerAdminAuth(app: FastifyInstance, opts: AdminAuthPluginOpt
       reply.code(401).send(AUTHORIZATION_REQUIRED_BODY);
       return reply;
     }
-    const ctx = await authenticator.verify(token);
+    let ctx: AdminCtx | null;
+    try {
+      ctx = await authenticator.verify(token);
+    } catch (err) {
+      if (err instanceof StaffAuthError) {
+        // Staff credential refused (bad/expired token, MFA not completed, not staff, inactive).
+        reply.code(401).send({ ...AUTHORIZATION_REQUIRED_BODY, error: err.code });
+        return reply;
+      }
+      throw err;
+    }
     if (!ctx) {
       // No authenticated admin role → deny, no handler runs, no data change (Req 10.1).
       reply.code(401).send(AUTHORIZATION_REQUIRED_BODY);
+      return reply;
+    }
+    // Server-side role check on EVERY request (Management Console permission matrix).
+    const role = ctx.staffRole ?? "owner";
+    const routeUrl = req.routeOptions?.url ?? req.url.split("?")[0] ?? "";
+    if (!isPermitted(role, req.method, routeUrl)) {
+      reply.code(403).send({ error: "forbidden", message: "Your role does not permit this action." });
       return reply;
     }
     req.adminCtx = ctx;

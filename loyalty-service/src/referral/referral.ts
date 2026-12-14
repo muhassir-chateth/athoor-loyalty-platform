@@ -54,6 +54,7 @@
 import { randomInt } from "node:crypto";
 import type { LedgerEntry, LedgerRepository, Queryable } from "../ledger/repository.js";
 import { createExpiringPointLot } from "../ledger/pointLots.js";
+import { isV4Active } from "../privilege/ruleVersion.js";
 
 /** The exact referral signup reward for the referrer (Requirement 2.9). */
 export const REFERRAL_SIGNUP_POINTS = 150 as const;
@@ -231,6 +232,7 @@ export interface ReferralSignupInput {
  */
 export type ReferralSignupOutcome =
   | { status: "rewarded"; referrerId: string; referredCustomerId: string; referralId: string; entry: LedgerEntry }
+  | { status: "recorded_v4_no_signup_points"; referrerId: string; referredCustomerId: string; referralId: string }
   | { status: "no_referrer"; referredCustomerId: string }
   | { status: "self_referral_rejected"; referredCustomerId: string }
   | { status: "already_rewarded"; referrerId: string; referredCustomerId: string; referralId: string }
@@ -332,6 +334,11 @@ export async function recordReferralOnSignup(
 
   /** Appends the single +150 entry and its backing 12-month lot. */
   const award = async (referralId: string): Promise<ReferralSignupOutcome> => {
+    // V4.0 (§8): "No points for signup". The referral is still recorded so the
+    // referrer can earn 50 points once the friend's first order qualifies.
+    if (isV4Active()) {
+      return { status: "recorded_v4_no_signup_points", referrerId, referredCustomerId, referralId }; 
+    }
     const entry = await repo.append(
       {
         customerId: referrerId,
@@ -367,10 +374,10 @@ export async function recordReferralOnSignup(
     const inserted = await executor.query<ReferralRow>(
       `INSERT INTO referrals
          (referrer_id, referred_id, referred_email, signup_rewarded, purchase_rewarded)
-       VALUES ($1, $2, $3, true, false)
+       VALUES ($1, $2, $3, $4, false)
        ON CONFLICT DO NOTHING
        RETURNING id, referrer_id, signup_rewarded, purchase_rewarded`,
-      [referrerId, referredCustomerId, input.referredEmail ?? null],
+      [referrerId, referredCustomerId, input.referredEmail ?? null, !isV4Active()],
     );
     const insertedRow = inserted.rows[0];
     if (insertedRow) {
@@ -485,6 +492,20 @@ export async function awardReferralFirstPurchase(
   const referredCustomerId = input.referredCustomerId;
   if (typeof referredCustomerId !== "string" || referredCustomerId.trim() === "") {
     throw new InvalidReferralInputError("awardReferralFirstPurchase requires a referred customer id.");
+  }
+
+  // V4.0 (§8): referrals recorded under V4 are credited 50 points at maturity
+  // (privilege/v4Earning.ts). A referral recorded under the legacy programme
+  // (signup_rewarded = true) is an existing commitment and keeps its original
+  // +250 first-purchase reward, once (owner decision D-4).
+  if (isV4Active()) {
+    const legacy = await executor.query<{ signup_rewarded: boolean }>(
+      `SELECT signup_rewarded FROM referrals WHERE referred_id = $1 ORDER BY created_at ASC, id ASC LIMIT 1`,
+      [referredCustomerId],
+    );
+    if (legacy.rows[0]?.signup_rewarded !== true) {
+      return { status: "no_referral", referredCustomerId };
+    }
   }
 
   // (1) Is this friend a referred customer? `ORDER BY` is load-bearing (task 40):

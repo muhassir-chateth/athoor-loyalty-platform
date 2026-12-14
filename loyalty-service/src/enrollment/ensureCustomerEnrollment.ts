@@ -112,6 +112,7 @@ import { z } from "zod";
 import type { LedgerRepository, Queryable } from "../ledger/repository.js";
 import { MIGRATION_ENTRY_TYPE } from "../migration/m1Backfill.js";
 import { earnSignup, SIGNUP_POINTS, type Transactor } from "../earning/signup.js";
+import { isV4Active } from "../privilege/ruleVersion.js";
 import { CUSTOMERS_CREATE_TOPIC } from "../earning/signup.js";
 import type { WebhookJob } from "../webhooks/enqueue.js";
 
@@ -169,6 +170,8 @@ export type SignupAwardDecision =
   | "awarded"
   /** The trigger only repaired a missing row; a repair is never a signup (Population B safe). */
   | "skipped_trigger_not_eligible"
+  /** V4.0 rules are active: future signups earn no points (owner specification v4.0 §8). */
+  | "skipped_v4_no_signup_points"
   /** The customer carries migrated legacy state — their balance already came from migration. */
   | "skipped_legacy_migrated_state"
   /** An `earn_signup` already existed; the existing guard declined (any ordering). */
@@ -360,6 +363,13 @@ export async function ensureCustomerEnrollment(
   // here lets the outcome say so without a redundant write attempt.
   if (hasSignupAward) {
     return noAward("skipped_already_awarded");
+  }
+
+  // (5b) THE ATHOOR PRIVILEGE V4.0: "No future signup/social/review/first-purchase
+  // bonus points" (§8). The member is enrolled and still receives a referral code.
+  if (isV4Active()) {
+    if (deps.ensureReferralCode) await deps.ensureReferralCode(customerId, executor);
+    return noAward("skipped_v4_no_signup_points");
   }
 
   // (6) Award due. Delegated to the EXISTING signup earning so the +50 amount,

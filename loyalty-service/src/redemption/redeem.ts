@@ -49,6 +49,7 @@
  * fake Transactor + Queryable, so live DB verification is deferred to deploy
  * time.
  */
+import { legacyPool } from "../privilege/ruleVersion.js";
 import {
   computeSpendableBalance,
   consumeLotsFifo,
@@ -437,7 +438,7 @@ export async function redeem(
     }
 
     // (3) Balance check against the derived Spendable_Balance (Req 3.3, 5.7).
-    const spendable = await computeSpendableBalance(customerId, tx, asOf);
+    const spendable = await computeSpendableBalance(customerId, tx, asOf, legacyPool());
     if (spendable < reward.cost) {
       // Throwing rolls the transaction back: no ledger change, lots unchanged.
       throw new RedemptionInsufficientPointsError(reward.cost, spendable);
@@ -491,7 +492,7 @@ export async function redeem(
     // FIFO consume for exactly the cost. Sufficiency was verified in (3), so
     // this succeeds; it decrements only non-expired lots, keeping the resulting
     // Spendable_Balance >= 0 (Req 3.4, Property 3).
-    const consumption = await consumeLotsFifo(customerId, reward.cost, tx, asOf);
+    const consumption = await consumeLotsFifo(customerId, reward.cost, tx, asOf, legacyPool());
 
     return { status: "redeemed", redemption, spendEntry, consumption };
   });

@@ -1,0 +1,33 @@
+PUBLISH THE 6 EMAIL TEMPLATES  (about 10 minutes, laptop or desktop)
+
+Do these in order: 1, 2, 3, 4, 5, 6. Start with 1 (it fixes the wrong
+"Complimentary delivery" line in today's order confirmation).
+
+FOR EACH FILE:
+ 1. In this folder, right-click the file > Open With > TextEdit.
+ 2. In TextEdit press Cmd+A, then Cmd+C.  (Do not edit anything.)
+ 3. Open its Shopify link below and log in if asked.
+ 4. Click inside the big "Email body (HTML)" box.
+ 5. Press Cmd+A, then Cmd+V.
+ 6. Click Save (top right). Leave "Email subject" as it is.
+ 7. Optional check: click Preview. You should see the black horse logo
+    on an ivory background.
+
+ 1-order_confirmation.liquid
+   https://admin.shopify.com/store/myathoorlondon/email_templates/order_confirmation/edit
+ 2-shipping_confirmation.liquid
+   https://admin.shopify.com/store/myathoorlondon/email_templates/shipping_confirmation/edit
+ 3-shipping_update.liquid
+   https://admin.shopify.com/store/myathoorlondon/email_templates/shipping_update/edit
+ 4-order_cancelled.liquid
+   https://admin.shopify.com/store/myathoorlondon/email_templates/order_cancelled/edit
+ 5-refund_notification.liquid
+   https://admin.shopify.com/store/myathoorlondon/email_templates/refund_notification/edit
+ 6-customer_account_welcome.liquid
+   https://admin.shopify.com/store/myathoorlondon/email_templates/customer_account_welcome/edit
+
+IF SOMETHING LOOKS WRONG: in that template click "Revert to" (or paste the
+old version from docs/ops/evidence/release/live-email-originals/).
+
+WHEN FINISHED: tell Kiro "templates pasted". (Kit aligned to WELCOME675 — matches the live storefront.) It will compare each live
+template with these files and confirm an exact match.

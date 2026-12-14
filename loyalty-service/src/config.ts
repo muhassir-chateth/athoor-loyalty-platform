@@ -74,12 +74,26 @@ const EnvSchema = z.object({
   SHOPIFY_STOREFRONT_DOMAIN: z.string().min(1).optional(),
   SHOPIFY_ADMIN_API_TOKEN: z.string().min(1).optional(),
   SHOPIFY_WEBHOOK_SECRET: z.string().min(1).optional(),
+  /** Where webhook HMACs are verified from. Shopify signs Dev Dashboard app webhooks with the app's client secret,
+   *  so `client_secret` reuses the bound SHOPIFY_CLIENT_SECRET (no second copy of the secret). Default unchanged. */
+  SHOPIFY_WEBHOOK_HMAC_SOURCE: z.enum(["webhook_secret", "client_secret"]).default("webhook_secret"),
+  SHOPIFY_CLIENT_SECRET: z.string().min(1).optional(),
   SHOPIFY_APP_PROXY_SECRET: z.string().min(1).optional(),
 
   // Admin management surface (task 17.1, Req 10.1). Shared secret presented as
   // `Authorization: Bearer <secret>` by an Admin_User. Loaded from secrets/env,
   // never committed (Req 11.6). When absent the admin surface fails closed.
   ADMIN_AUTH_SECRET: z.string().min(1).optional(),
+  // Management Console (Phase 1). Staff sign in to a SEPARATE invite-only Supabase
+  // Auth project per environment. Only the project URL and its PUBLISHABLE (anon)
+  // key are configured — no Supabase secret is held. Off unless explicitly "true".
+  STAFF_CONSOLE_ENABLED: z.enum(["true", "false"]).default("false"),
+  /** Staff-console write operations (adjustments, credits, delivery, benefits, staff, erasure). Secure default: read-only. */
+  STAFF_OPERATIONS_ENABLED: z.enum(["true", "false"]).default("false"),
+  /** Process Shopify customers/redact automatically (loyalty anonymisation). Default: queue for an operator. */
+  COMPLIANCE_AUTO_REDACT: z.enum(["true", "false"]).default("false"),
+  STAFF_AUTH_SUPABASE_URL: z.string().url().regex(/^https:\/\/[a-z0-9]+\.supabase\.co$/).optional(),
+  STAFF_AUTH_SUPABASE_ANON_KEY: z.string().min(20).optional(),
 
   // Membership-Credential service (task 19.2, Req 19.5/19.6). A DEDICATED
   // signing key — separate from the Admin token, webhook secret, and App Proxy
@@ -104,6 +118,9 @@ const EnvSchema = z.object({
   REWARD_DRAFT_CANCELLATION_ENABLED: boolish.default(false),
   // THE ATHOOR PRIVILEGE: introductory delivery privilege (default OFF).
   DELIVERY_PRIVILEGE_ENABLED: boolish.default(false),
+  // THE ATHOOR PRIVILEGE commercial rule set: "legacy" (default, production today)
+  // or "GB-privilege-4.0". Anything else refuses to boot.
+  PRIVILEGE_RULE_VERSION: z.enum(["legacy", "GB-privilege-4.0"]).default("legacy"),
   // Launch decision: account details are edited in Shopify's native customer account.
   // Portal writes to identity, consent and addresses stay refused unless this is true.
   PORTAL_ACCOUNT_EDITING_ENABLED: boolish.default(false),
@@ -123,6 +140,7 @@ export type Env = z.infer<typeof EnvSchema>;
 export interface AppConfig {
   rewardDraftCancellationEnabled?: boolean;
   deliveryPrivilegeEnabled?: boolean;
+  privilegeRuleVersion?: "legacy" | "GB-privilege-4.0";
   portalAccountEditingEnabled?: boolean;
   env: Env["NODE_ENV"];
   port: number;
@@ -141,6 +159,13 @@ export interface AppConfig {
   admin: {
     /** Shared secret for the /v1/admin surface (Req 10.1); undefined = fail closed. */
     authSecret?: string;
+  };
+  staffConsole: {
+    enabled: boolean;
+    operationsEnabled: boolean;
+    complianceAutoRedact: boolean;
+    supabaseUrl?: string;
+    supabaseAnonKey?: string;
   };
   membership: {
     /**
@@ -195,6 +220,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     env: env.NODE_ENV,
     rewardDraftCancellationEnabled: env.REWARD_DRAFT_CANCELLATION_ENABLED,
     deliveryPrivilegeEnabled: env.DELIVERY_PRIVILEGE_ENABLED,
+    privilegeRuleVersion: env.PRIVILEGE_RULE_VERSION,
     portalAccountEditingEnabled: env.PORTAL_ACCOUNT_EDITING_ENABLED,
     port: env.PORT,
     logLevel: env.LOG_LEVEL,
@@ -203,13 +229,20 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       shopDomain: env.SHOPIFY_SHOP_DOMAIN,
       storefrontDomain: env.SHOPIFY_STOREFRONT_DOMAIN ?? env.SHOPIFY_SHOP_DOMAIN,
       adminApiToken: env.SHOPIFY_ADMIN_API_TOKEN,
-      webhookSecret: env.SHOPIFY_WEBHOOK_SECRET,
+      webhookSecret: env.SHOPIFY_WEBHOOK_HMAC_SOURCE === "client_secret" ? env.SHOPIFY_CLIENT_SECRET : env.SHOPIFY_WEBHOOK_SECRET,
       appProxySecret: env.SHOPIFY_APP_PROXY_SECRET,
       adminApiScopes: ADMIN_API_SCOPES,
       webhookTopics: WEBHOOK_TOPICS,
     },
     admin: {
       authSecret: env.ADMIN_AUTH_SECRET,
+    },
+    staffConsole: {
+      enabled: env.STAFF_CONSOLE_ENABLED === "true" && Boolean(env.STAFF_AUTH_SUPABASE_URL && env.STAFF_AUTH_SUPABASE_ANON_KEY),
+      operationsEnabled: env.STAFF_OPERATIONS_ENABLED === "true",
+      complianceAutoRedact: env.COMPLIANCE_AUTO_REDACT === "true",
+      supabaseUrl: env.STAFF_AUTH_SUPABASE_URL,
+      supabaseAnonKey: env.STAFF_AUTH_SUPABASE_ANON_KEY,
     },
     membership: {
       signingKey: env.MEMBERSHIP_SIGNING_KEY,

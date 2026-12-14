@@ -174,6 +174,8 @@ function normaliseAction(action: unknown): string {
 
 /** Input for a manual point adjustment (Req 10.2). */
 export interface AdjustmentInput {
+  /** Staff-console operation key: reserved in the ledger transaction (durable idempotency + duplicate check). */
+  operation?: StaffOperationRef;
   /** The customer whose balance is adjusted. */
   customerId: string;
   /** Signed, non-zero integer point delta (positive credit / negative debit). */
@@ -184,6 +186,8 @@ export interface AdjustmentInput {
 
 /** Input for a manual credit for a non-automatable action (Req 10.4). */
 export interface ManualCreditInput {
+  /** Staff-console operation key: reserved in the ledger transaction (durable idempotency + duplicate check). */
+  operation?: StaffOperationRef;
   /** The customer being credited. */
   customerId: string;
   /** POSITIVE integer point amount to credit. */
@@ -252,6 +256,37 @@ function assertNonZeroInteger(points: unknown): number {
  * one `adjust` ledger entry recording the delta, reason, acting admin (via
  * `source_event_id`) and timestamp, and one immutable audit record.
  */
+/** A staff operation's idempotency key and the deliberate-duplicate confirmation. */
+export interface StaffOperationRef { key: string; staffRef: string; confirmDuplicate?: boolean }
+/** The key was already committed: the original ledger entry is the result (no second movement). */
+export class OperationReplayError extends Error { constructor(readonly ledgerEntryId: string | null) { super("operation_replayed"); } }
+/** The key was reused for a different customer or amount. */
+export class OperationKeyMismatchError extends Error { constructor() { super("This idempotency key was already used for a different action."); } }
+/** An identical action (any staff member) was committed within the window; confirm to record a separate one. */
+export class PossibleDuplicateError extends Error { constructor(readonly previousAt: string, readonly previousBy: string) { super("possible_duplicate"); } }
+export const DUPLICATE_WINDOW_MINUTES = 10;
+const OP_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+const OP_FIND_SQL = "SELECT ledger_entry_id::text, operation, customer_id::text, fingerprint FROM staff_operation_keys WHERE key = $1";
+const OP_DUPLICATE_SQL = "SELECT staff_ref, created_at FROM staff_operation_keys WHERE customer_id = $1::uuid AND fingerprint = $2 AND created_at > now() - make_interval(mins => $3::int) ORDER BY created_at DESC LIMIT 1";
+const OP_RESERVE_SQL = "INSERT INTO staff_operation_keys (key, operation, staff_ref, customer_id, fingerprint, confirmed_duplicate) VALUES ($1, $2, $3, $4::uuid, $5, $6)";
+const OP_LINK_SQL = "UPDATE staff_operation_keys SET ledger_entry_id = $2::uuid WHERE key = $1";
+/** Runs inside the ledger transaction. The per-customer advisory lock serialises every server instance. */
+export async function reserveStaffOperation(tx: { query: (sql: string, values?: unknown[]) => Promise<{ rows: any[] }> }, operation: "adjustment" | "manual_credit", customerId: string, fingerprint: string, op: StaffOperationRef): Promise<void> {
+  await tx.query(OP_LOCK_SQL, ["athoor-op:" + customerId]);
+  const existing = (await tx.query(OP_FIND_SQL, [op.key])).rows[0];
+  if (existing) {
+    if (existing.operation !== operation || existing.customer_id !== customerId || existing.fingerprint !== fingerprint) throw new OperationKeyMismatchError();
+    throw new OperationReplayError(existing.ledger_entry_id ?? null);
+  }
+  if (!op.confirmDuplicate) {
+    const d = (await tx.query(OP_DUPLICATE_SQL, [customerId, fingerprint, DUPLICATE_WINDOW_MINUTES])).rows[0];
+    if (d) throw new PossibleDuplicateError(new Date(d.created_at).toISOString(), String(d.staff_ref));
+  }
+  await tx.query(OP_RESERVE_SQL, [op.key, operation, op.staffRef, customerId, fingerprint, Boolean(op.confirmDuplicate)]);
+}
+export const adjustmentFingerprint = (points: number, reason: string) => `adj:${points}:${reason.trim().toLowerCase().replace(/\s+/g, " ")}`;
+export const creditFingerprint = (points: number, action: string) => `cred:${action}:${points}`;
+
 export async function applyAdjustment(
   input: AdjustmentInput,
   admin: AdminCtx,
@@ -262,6 +297,7 @@ export async function applyAdjustment(
   const points = assertNonZeroInteger(input.points);
 
   const result = await deps.transactor(async (tx) => {
+    if (input.operation) await reserveStaffOperation(tx as any, "adjustment", input.customerId, adjustmentFingerprint(points, reason), input.operation);
     const entry = await deps.repo.append(
       {
         customerId: input.customerId,
@@ -278,6 +314,7 @@ export async function applyAdjustment(
     // Req 1.3a, Property 17). A negative adjustment creates no lot.
     await createExpiringPointLot(tx, input.customerId, entry);
 
+    if (input.operation) await (tx as any).query(OP_LINK_SQL, [input.operation.key, entry.id]);
     const audit = await deps.audit.record(
       {
         adminUserId: admin.adminUserId,
@@ -331,6 +368,7 @@ export async function grantManualCredit(
   }
 
   const result = await deps.transactor(async (tx) => {
+    if (input.operation) await reserveStaffOperation(tx as any, "manual_credit", input.customerId, creditFingerprint(points, action), input.operation);
     const entry = await deps.repo.append(
       {
         customerId: input.customerId,
@@ -348,6 +386,7 @@ export async function grantManualCredit(
     // 12-month Point_Lot (Req 10.4, Req 1.3a, Property 17).
     await createExpiringPointLot(tx, input.customerId, entry);
 
+    if (input.operation) await (tx as any).query(OP_LINK_SQL, [input.operation.key, entry.id]);
     const audit = await deps.audit.record(
       {
         adminUserId: admin.adminUserId,

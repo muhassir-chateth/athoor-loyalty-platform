@@ -1,0 +1,88 @@
+{%- comment -%}
+  THE ATHOOR PRIVILEGE V4.0 — cart points estimate (owner specification v4.0 §6, §10).
+  Usage: {% render 'athoor-privilege-cart', cart: cart %}
+  Mirrors the loyalty service: product-specific points on the amount paid for
+  each configured fragrance, × the member's circle, rounded down once. Delivery
+  never earns. A cart carrying any offer other than an Athoor Privilege reward
+  (e.g. a welcome or birthday code) earns 0 purchase points — it still counts towards the circle.
+  An estimate only; the service decides on the paid order.
+{%- endcomment -%}
+{%- liquid
+  assign t = customer.metafields.loyalty.tier.value | default: 'bronze' | downcase
+  case t
+    when 'silver'
+      assign fifths = 6
+    when 'gold'
+      assign fifths = 7
+    when 'royal_vip', 'royal vip', 'vip royal'
+      assign fifths = 8
+    else
+      assign fifths = 5
+  endcase
+  assign promotion = false
+  for app in cart.discount_applications
+    if app.target_type == 'shipping_line'
+      continue
+    endif
+    assign code = app.title | upcase
+    assign head = code | slice: 0, 4
+    assign is_reward = false
+    if app.type == 'discount_code' and code.size == 13 and head == 'ATH-'
+      assign is_reward = true
+    endif
+    unless is_reward
+      assign promotion = true
+    endunless
+  endfor
+  assign milli = 0
+  for item in cart.items
+    assign base = 0
+    assign price = 0
+    case item.variant.sku
+      when 'MAL-IDE-50ML'
+        assign base = 50
+        assign price = 5000
+      when 'MAL-IDE-50ML-X2'
+        assign base = 60
+        assign price = 7999
+      when 'MAL-IDE-50ML-X3'
+        assign base = 80
+        assign price = 11499
+      when 'MAL-OLM-50ML', 'MAL-GDA-50ML'
+        assign base = 40
+        assign price = 4500
+      when 'MAL-OLM-50ML-X2', 'MAL-GDA-50ML-X2'
+        assign base = 50
+        assign price = 7250
+      when 'MAL-OLM-50ML-X3', 'MAL-GDA-50ML-X3'
+        assign base = 60
+        assign price = 10499
+      when 'MAL-HOUSE-3X50ML'
+        assign base = 60
+        assign price = 10999
+      when 'MAL-COMBO-3X50ML'
+        assign base = 60
+        assign price = 11000
+    endcase
+    if base > 0 and item.original_price == price
+      assign milli = item.final_line_price | times: base | times: 1000 | divided_by: price | plus: milli
+    endif
+  endfor
+  assign estimate = milli | times: fifths | divided_by: 5000
+  if promotion
+    assign estimate = 0
+  endif
+-%}
+<div class="athoor-loyalty">
+  <span>Athoor Privilege points</span>
+  <span>{% if promotion %}Offer applied{% else %}+{{ estimate }}{% if estimate > 0 %} <small>worth {{ estimate | times: 5 | money }}</small>{% endif %}{% endif %}</span>
+</div>
+<p class="athoor-loyalty__note">
+  {%- if promotion -%}
+    Orders using a welcome, birthday or other offer do not earn points, but still count towards your circle.
+  {%- elsif customer -%}
+    Available 30 days after delivery. Delivery charges do not earn points.
+  {%- else -%}
+    Join the Athoor Privilege to earn these points. Available 30 days after delivery; delivery charges do not earn points.
+  {%- endif -%}
+</p>

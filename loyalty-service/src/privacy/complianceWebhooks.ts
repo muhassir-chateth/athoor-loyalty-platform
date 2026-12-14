@@ -22,6 +22,7 @@
  * Logs carry only internal UUIDs, numeric Shopify ids and request ids — never
  * email, phone or address from the payload.
  */
+import { runCustomerRedaction, type RedactionTransactor } from "./redaction.js";
 import type { Queryable } from "../ledger/repository.js";
 import type { WebhookJob } from "../webhooks/enqueue.js";
 
@@ -42,10 +43,12 @@ export interface ComplianceLogger {
 export interface ComplianceDeps {
   db: Queryable;
   log: ComplianceLogger;
+  /** COMPLIANCE_AUTO_REDACT: run the existing redaction procedure on receipt (ledger and audit retained). */
+  autoRedact?: { transactor: RedactionTransactor };
 }
 
 export type ComplianceOutcome =
-  | { topic: typeof CUSTOMERS_REDACT_TOPIC; status: "queued" | "already_queued"; customerId: string }
+  | { topic: typeof CUSTOMERS_REDACT_TOPIC; status: "queued" | "already_queued" | "redacted" | "already_redacted"; customerId: string }
   | { topic: typeof CUSTOMERS_REDACT_TOPIC | typeof CUSTOMERS_DATA_REQUEST_TOPIC; status: "unknown_customer" }
   | { topic: typeof CUSTOMERS_DATA_REQUEST_TOPIC; status: "logged"; customerId: string }
   | { topic: typeof SHOP_REDACT_TOPIC; status: "logged" }
@@ -68,6 +71,7 @@ function dataRequestIdFrom(payload: unknown): string | null {
 const FIND_CUSTOMER_SQL = "SELECT id FROM customers WHERE shopify_customer_id = $1::bigint";
 
 // Insert only when no open Shopify-sourced request exists for this customer.
+export const ALREADY_REDACTED_SQL = `SELECT COUNT(*)::text n FROM customers c WHERE c.id = $1::uuid AND c.email IS NULL AND EXISTS (SELECT 1 FROM customer_erasure_requests r WHERE r.customer_id = c.id AND r.status = 'completed' AND r.source = 'shopify_redaction')`;
 export const QUEUE_SHOPIFY_REDACTION_SQL = `
   INSERT INTO customer_erasure_requests (customer_id, source)
   SELECT $1::uuid, 'shopify_redaction'
@@ -101,9 +105,18 @@ export async function handleComplianceJob(
       }
       const customerId = await findCustomer(deps.db, sid);
       if (!customerId) {
+        // We never stored this customer: Shopify's confirmation still completes any Suite-initiated request.
+        await deps.db.query(`UPDATE customer_erasure_requests SET status = 'completed', completed_at = now(), updated_at = now(), detail = COALESCE(detail, '{}'::jsonb) || jsonb_build_object('confirmedBy', 'customers/redact', 'webhookId', $2::text) WHERE shopify_customer_id = $1::bigint AND status IN ('received', 'in_progress', 'pending_shopify')`, [sid, job.webhookId]);
         // We never stored this customer, so there is nothing to redact.
         deps.log.warn({ ...base, shopifyCustomerId: sid }, "customers/redact for a customer the loyalty service does not hold");
         return { topic: job.topic, status: "unknown_customer" };
+      }
+      // Already redacted (completed Shopify redaction and no email held): complete any Suite request, add no new row.
+      const done = await deps.db.query<{ n: string }>(ALREADY_REDACTED_SQL, [customerId]);
+      if (Number(done.rows[0]?.n ?? 0) > 0) {
+        await deps.db.query(`UPDATE customer_erasure_requests SET status = 'completed', completed_at = now(), updated_at = now() WHERE customer_id = $1::uuid AND status IN ('received', 'in_progress', 'pending_shopify')`, [customerId]);
+        deps.log.warn({ ...base, customerId }, "customers/redact for a customer already redacted; nothing changed");
+        return { topic: job.topic, status: "already_redacted", customerId };
       }
       const res = await deps.db.query<{ id: string }>(QUEUE_SHOPIFY_REDACTION_SQL, [customerId]);
       const queued = (res.rowCount ?? 0) > 0;
@@ -113,6 +126,18 @@ export async function handleComplianceJob(
           ? "Shopify redaction request queued; run the operator redaction procedure within 30 days"
           : "Shopify redaction request already open for this customer; no new row",
       );
+      await deps.db.query(`UPDATE customer_erasure_requests SET shopify_customer_id = COALESCE(shopify_customer_id, $2::bigint), updated_at = now() WHERE customer_id = $1::uuid AND status <> 'completed'`, [customerId, sid]);
+      if (deps.autoRedact) {
+        try {
+          // Idempotent: a retried or replayed webhook re-runs a redaction that changes nothing.
+          const outcome = await runCustomerRedaction(deps.autoRedact.transactor, { customerId, dryRun: false, confirm: true, actorId: "system:shopify_customers_redact" });
+          deps.log.warn({ ...base, customerId, requestsCompleted: outcome.requestsCompleted }, "customers/redact processed automatically; loyalty personal data removed");
+          return { topic: job.topic, status: "redacted", customerId };
+        } catch (err) {
+          await deps.db.query(`UPDATE customer_erasure_requests SET status = 'failed', updated_at = now(), detail = COALESCE(detail, '{}'::jsonb) || jsonb_build_object('error', $2::text) WHERE customer_id = $1::uuid AND status <> 'completed'`, [customerId, (err as Error).message.slice(0, 300)]);
+          throw err; // the webhook job retries; redaction is idempotent
+        }
+      }
       return { topic: job.topic, status: queued ? "queued" : "already_queued", customerId };
     }
     case CUSTOMERS_DATA_REQUEST_TOPIC: {

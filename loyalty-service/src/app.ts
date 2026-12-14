@@ -18,6 +18,7 @@ import type { DueWorkStatusSource } from "./scheduling/dueWork.js";
 import type { ReferralRoutesOptions } from "./routes/referral.js";
 import { v1Routes } from "./routes/v1.js";
 import { adminRoutes } from "./admin/routes.js";
+import { consoleStaticRoutes } from "./console/static.js";
 import type { AdminAuthenticator } from "./admin/adminAuth.js";
 import type { AdminAdjustmentService } from "./admin/adjustmentService.js";
 import type { AdminCustomerLedgerSource } from "./admin/customerView.js";
@@ -277,6 +278,10 @@ export interface AppDependencies {
    * is unchanged. Forwarded into the `/v1` router.
    */
   redeemDeps?: RedeemDeps;
+  /** THE ATHOOR PRIVILEGE V4.0 member routes (present only when the V4 rule version is active). */
+  privilegeV4?: import("./routes/privilege.js").PrivilegeRouteDeps;
+  /** V4 manual delivery confirmation for the admin surface (D-10). */
+  v4ConfirmDelivery?: (shopifyOrderId: string, deliveredAt: Date, confirmedBy: string) => Promise<"confirmed" | "not_found" | "already_delivered" | "invalid_date">;
   /**
    * Supplies the Fragrance_Profile data for `GET /v1/profile` and
    * `GET /v1/profile/journey` (task 14.5): purchased fragrances from paid
@@ -330,6 +335,15 @@ export interface AppDependencies {
    * verifier is used, so the admin surface denies all access until wired.
    */
   adminAuthenticator?: AdminAuthenticator;
+  /** Management Console read model; when absent the console read routes are not registered. */
+  consoleReads?: import("./admin/consoleReads.js").ConsoleReadSource;
+  customer360?: import("./admin/customer360.js").Customer360;
+  executive?: import("./admin/executive.js").ExecutiveAnalytics;
+  finance?: import("./admin/finance.js").FinanceDeps;
+  staffOps?: import("./admin/routes.js").AdminRouterOptions["staffOps"];
+  staffOperationsEnabled?: boolean;
+  /** Management Console static pages; registered only when supplied (STAFF_CONSOLE_ENABLED). */
+  consoleStatic?: import("./console/static.js").ConsoleStaticOptions;
   /**
    * Performs admin manual adjustments / manual credits (task 17.1,
    * Req 10.2–10.4). Production wires a ledger + audit backed service; tests and
@@ -668,6 +682,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     privacyDeps: deps.privacyDeps,
     productTaxonomy: deps.productTaxonomy,
     redeemDeps: deps.redeemDeps,
+    privilegeV4: deps.privilegeV4,
     fragranceProfileDataSource: deps.fragranceProfileDataSource,
     portalVisitRecorder: deps.portalVisitRecorder,
     preferenceStore: deps.preferenceStore,
@@ -707,6 +722,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
   // task 17.2, all behind injectable sources/services defaulting to in-memory.
   app.register(adminRoutes, {
     guardedMarkdown: deps.guardedMarkdown,
+    v4ConfirmDelivery: deps.v4ConfirmDelivery,
     prefix: "/v1/admin",
     adminAuthenticator: deps.adminAuthenticator,
     adjustmentService: deps.adminAdjustmentService,
@@ -715,7 +731,16 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     operationsService: deps.adminOperationsService,
     analyticsService: deps.analyticsService,
     benefitRequestService: deps.adminBenefitRequestService,
+    consoleReads: deps.consoleReads,
+    customer360: deps.customer360,
+    executive: deps.executive,
+    finance: deps.finance,
+    staffOps: deps.staffOps,
+    staffOperationsEnabled: deps.staffOperationsEnabled,
   });
+  if (deps.consoleStatic) {
+    app.register(consoleStaticRoutes, deps.consoleStatic);
+  }
 
   return app;
 }

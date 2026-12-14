@@ -68,6 +68,56 @@ export interface PublicRelation {
 }
 
 export const PUBLIC_SCHEMA_INVENTORY: readonly PublicRelation[] = [
+  // -- Management Console ----------------------------------------------------
+  {
+    name: "staff_members",
+    kind: "table",
+    createdBy: "1788000000000_staff-members.ts",
+    data: "pii",
+    apiAccess: "none",
+    note: "Console allow-list: staff email, display name and server-side role (owner/manager/support).",
+  },
+  {
+    name: "staff_operation_keys",
+    kind: "table",
+    createdBy: "1789200000000_operation-keys-erasure-sync.ts",
+    data: "operational",
+    apiAccess: "none",
+    note: "Durable idempotency keys for staff financial operations, reserved in the ledger transaction.",
+  },
+  {
+    name: "test_data_registry",
+    kind: "table",
+    createdBy: "1789300000000_test-data-registry.ts",
+    data: "operational",
+    apiAccess: "none",
+    note: "Evidence-based classification of synthetic records excluded from operational figures; nothing is deleted.",
+  },
+  // -- THE ATHOOR PRIVILEGE V4.0 ---------------------------------------------
+  {
+    name: "v4_orders",
+    kind: "table",
+    createdBy: "1787000000000_privilege-v4.ts",
+    data: "customer_scoped",
+    apiAccess: "none",
+    note: "Per-order V4 earning inputs, pending/matured state and refund settlement targets.",
+  },
+  {
+    name: "v4_referral_reviews",
+    kind: "table",
+    createdBy: "1787000000000_privilege-v4.ts",
+    data: "customer_scoped",
+    apiAccess: "none",
+    note: "One referral decision per referred member (credited, manual review or ineligible).",
+  },
+  {
+    name: "v4_legacy_expiry_freeze",
+    kind: "table",
+    createdBy: "1787000000000_privilege-v4.ts",
+    data: "customer_scoped",
+    apiAccess: "none",
+    note: "Original expiry of each legacy lot frozen at the V4 switch (owner decision D-5).",
+  },
   // -- ledger core -----------------------------------------------------------
   {
     name: "manual_reward_reservations",
