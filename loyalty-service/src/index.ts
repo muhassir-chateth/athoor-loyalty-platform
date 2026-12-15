@@ -84,6 +84,8 @@ import { isV4Active } from "./privilege/ruleVersion.js";
 import { confirmV4DeliveryManually, runV4Maturity } from "./privilege/v4Earning.js";
 import { shopifyDeliveryEvidence, V4_MATURITY_CRON, V4_MATURITY_JOB } from "./privilege/v4Delivery.js";
 import { shopifyV4Gateway } from "./privilege/v4Redemption.js";
+import { releaseExpiredRewardCheckouts, rewardCheckoutHoldHours } from "./redemption/rewardCheckout.js";
+const REWARD_CHECKOUT_EXPIRY_JOB = "rewardCheckoutExpiry";
 import { BIRTHDAY_JOB, birthdayRewardEnabled, runBirthdayRewards, shopifyBirthdayGateway } from "./privilege/v4Birthday.js";
 import { PgFragranceProfileDataSource } from "./profile/fragranceProfile.js";
 import { PgPortalVisitRecorder, PgProfilePreferenceStore } from "./routes/profile.js";
@@ -363,7 +365,7 @@ async function main(): Promise<void> {
         );
       },
     } : undefined,
-    rewardCheckout: checkoutGateway ? createRewardCheckoutService(transactor, ledgerRepo, checkoutGateway) : undefined,
+    rewardCheckout: checkoutGateway ? createRewardCheckoutService(transactor, ledgerRepo, checkoutGateway, rewardCheckoutHoldHours()) : undefined,
     keepLegacyRewardCodes: process.env.REWARD_CODES_DURING_CHECKOUT_TRANSITION === "true",
     guardedMarkdown: checkoutGateway ? createGuardedMarkdown(transactor, checkoutGateway) : undefined,
     rewardCheckoutReadiness: liveDraftCancellation ? { cancellationReady, markdownReady } : undefined,
@@ -703,7 +705,7 @@ async function main(): Promise<void> {
   // that is claimed on the next wake. The domain schedulers below are registered
   // through the identical `schedule(name, cron, handler)` contract and are
   // unchanged; only this adapter differs.
-  const scheduler = new DueWorkScheduler(boss, pool);
+  const scheduler = new DueWorkScheduler(boss, pool, { intervalsByJob: { [REWARD_CHECKOUT_EXPIRY_JOB]: 3600 } });
 
   // ------------------------------------------------------------------------
   // Admin-dependent wiring (gated on the Shopify Admin API token).
@@ -957,6 +959,24 @@ async function main(): Promise<void> {
         app.log.info({ v4Birthday: r }, "V4 birthday rewards run completed");
       });
     }
+  }
+  // Abandoned reward checkouts: release unpaid holds after REWARD_CHECKOUT_HOLD_HOURS
+  // (default 48). Runs only where the guarded checkout itself is live.
+  if (checkoutGateway) {
+    const holdHours = rewardCheckoutHoldHours();
+    await scheduler.schedule(REWARD_CHECKOUT_EXPIRY_JOB, "20 * * * *", async () => {
+      const results = await releaseExpiredRewardCheckouts(transactor, checkoutGateway, holdHours, {
+        record: async (r) => {
+          await auditRecorder.record({
+            adminUserId: "system:reward-checkout-expiry",
+            operationType: "reconciliation",
+            affectedCustomerId: r.customerId,
+            detail: { action: "reward_checkout_expiry", draftId: r.draftId, outcome: r.outcome, reason: r.reason, holdHours },
+          });
+        },
+      });
+      if (results.length) app.log.info({ rewardCheckoutExpiry: results.map((r) => ({ outcome: r.outcome, reason: r.reason })) }, "reward checkout expiry run");
+    });
   }
   // Retire the analytics cron entry left in `pgboss.schedule` by earlier deploys.
   // This is what stops new jobs being published onto a queue nothing consumes any
