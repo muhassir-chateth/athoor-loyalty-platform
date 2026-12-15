@@ -1,0 +1,60 @@
+{%- comment -%}
+  ATHOOR REWARDS — guarded reward checkout (earlier-programme rewards).
+  Progressive enhancement over the existing Rewards cards: when the loyalty
+  service offers GET /v1/reward-checkout, a reward is applied to the full-price
+  single bottles in the bag through a price-locked Shopify checkout (draft order
+  invoice). When it does not, this file does nothing and the original
+  code-based redemption keeps working unchanged.
+  Eligibility mirrors the service (rewardCheckoutGateway.fullPrice): single
+  bottles at full price only; sets, gift cards and marked-down items are never
+  discounted. The service re-checks everything.
+{%- endcomment -%}
+{%- if customer -%}
+{%- liquid
+  assign rc_handles = 'identity,old-money,gissah-d-aura' | split: ','
+-%}
+<script type="application/json" data-athoor-rc-config>
+{
+  "proxy": "/apps/loyalty",
+  "eligible": [
+    {%- assign rc_first = true -%}
+    {%- for h in rc_handles -%}
+      {%- assign p = all_products[h] -%}
+      {%- for v in p.variants -%}
+        {%- if v.sku == 'MAL-IDE-50ML' or v.sku == 'MAL-OLM-50ML' or v.sku == 'MAL-GDA-50ML' -%}
+          {%- unless v.compare_at_price > v.price -%}
+            {%- unless rc_first -%},{%- endunless -%}{{ v.id | append: '' | json }}{%- assign rc_first = false -%}
+          {%- endunless -%}
+        {%- endif -%}
+      {%- endfor -%}
+    {%- endfor -%}
+  ]
+}
+</script>
+<dialog class="athoor-portal__sheet athoor-rc" data-athoor-rc-sheet aria-labelledby="AthoorRcTitle">
+  <div class="athoor-portal__sheet-inner">
+    <h2 class="athoor-portal__sheet-title" id="AthoorRcTitle" data-rc-title>Your reward</h2>
+    <div data-rc-body></div>
+    <p class="athoor-portal__row-meta athoor-rc__error" data-rc-error role="alert" hidden></p>
+    <button class="athoor-portal__action" type="button" data-rc-confirm hidden>Continue to secure checkout</button>
+    <a class="athoor-portal__action athoor-rc__shop" href="/collections/all" data-rc-shop hidden>Choose your bottles</a>
+    <button class="athoor-portal__sheet-dismiss" type="button" data-rc-dismiss>Cancel</button>
+  </div>
+</dialog>
+<style>
+  .athoor-rc [hidden]{display:none!important}
+  .athoor-rc__lines{list-style:none;margin:14px 0;padding:0;border-top:1px solid rgba(0,0,0,.08)}
+  .athoor-rc__lines li{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,.08);font-size:14px;line-height:1.45}
+  .athoor-rc__lines li span:last-child{white-space:nowrap}
+  .athoor-rc__muted{color:#6b655c}
+  .athoor-rc__total{display:flex;justify-content:space-between;margin:6px 0 4px;font-size:15px}
+  .athoor-rc__total strong{font-weight:600}
+  .athoor-rc__error{color:#8a2a1f}
+  .athoor-rc-banner{margin:0 0 24px;padding:18px 20px;border:1px solid #b8960c;border-radius:6px;background:#fbf8f0;display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+  .athoor-rc-banner p{margin:0;flex:1 1 260px;font-size:14px;line-height:1.5}
+  .athoor-rc-banner .athoor-portal__action{margin:0}
+  .athoor-rc-banner button.athoor-rc__release{background:none;border:0;padding:0;text-decoration:underline;cursor:pointer;font:inherit;font-size:13px;color:#2a2a2a}
+  @media (prefers-reduced-motion:no-preference){.athoor-rc-banner{transition:opacity .2s ease}}
+</style>
+<script src="{{ 'athoor-reward-checkout.js' | asset_url }}" defer></script>
+{%- endif -%}
