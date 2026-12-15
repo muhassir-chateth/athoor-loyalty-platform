@@ -176,6 +176,8 @@ export interface AppDependencies {
    */
   balanceSource?: CustomerBalanceSource;
   rewardCheckout?: RewardCheckoutService;
+  /** Transition: keep code-based /v1/redeem while the reward checkout is live (REWARD_CODES_DURING_CHECKOUT_TRANSITION). */
+  keepLegacyRewardCodes?: boolean;
   guardedMarkdown?: GuardedMarkdown;
   rewardCheckoutReadiness?: { cancellationReady: boolean; markdownReady: boolean };
   /**
@@ -669,6 +671,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     expectedShopDomain: config.shopify.shopDomain,
     balanceSource: deps.balanceSource,
     rewardCheckout: deps.rewardCheckout,
+    keepLegacyRewardCodes: deps.keepLegacyRewardCodes,
     entitlementResolver: deps.entitlementResolver,
     historySource: deps.historySource,
     portalOrderSource: deps.portalOrderSource,
