@@ -1,0 +1,11 @@
+start: {"n":1,"sum":50,"keys":["customerId","entries","totalCount","apiVersion"]}
+support +1 (expect 403): 403
+no token +1 (expect 401): 401
+manager +1 without idempotency key (expect 428): 428
+manager +1 to unknown customer (expect 4xx): 500
+manager +1 (expect 201): {"s":201,"j":{"entry":{"id":"f652f71a-27d1-4304-9bc0-1c3df04ce79a","customerId":"e6ae9154-a1e6-403b-a63e-8082ca417601","entryType":"adjust","points":1,"reason":"Gate 8 controlled test +1 (net zero)","actingAdminUserId":"staff:2922f5b5-f724-48d7-af1b-a5a82e80efc1","timestamp":"2026-12-15T13:02:37.608Z"},"audit":{"id":"915fb3ff-a816-45e7-b406-e87d694b90df","adminUserId":"staff:2922f5b5-f724-48d7-af1b-a5a82e80efc1","operationType":"adjustment","affectedCustomerId":"e6ae9154-a1e6-403b-a63e-8082ca417601","timestamp":"2026-12-15T13:02:37.608Z"},"apiVersion":"v1"}}
+replay same key (expect replay, no new entry): {"s":200,"replay":"true","sameId":false}
+same key different body (expect 409/422): 422
+after +1: {"n":2,"sum":51,"keys":["customerId","entries","totalCount","apiVersion"]}
+manager −1 (expect 201): {"s":201,"j":{"entry":{"id":"0cd7400b-04a6-48e7-aab1-7a1069a2be6a","customerId":"e6ae9154-a1e6-403b-a63e-8082ca417601","entryType":"adjust","points":-1,"reason":"Gate 8 controlled test −1 (restores original balance)","actingAdminUserId":"staff:2922f5b5-f724-48d7-af1b-a5a82e80efc1","timestamp":"2026-12-15T13:02:38.210Z"},"audit":{"id":"578b22a3-9f6d-4ff2-bf3e-3492ed7a3ea6","adminUserId":"staff:2922f5b5-f724-48d7-af1b-a5a82e80efc1","operationType":"adjustment","affectedCustomerId":"e6ae9154-a1e6-403b-a63e-8082ca417601","timestamp":"2026-12-15T13:02:38.210Z"},"apiVersion":"v1"}}
+end: {"n":3,"sum":50,"keys":["customerId","entries","totalCount","apiVersion"]}

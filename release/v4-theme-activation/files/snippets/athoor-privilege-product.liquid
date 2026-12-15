@@ -71,11 +71,18 @@
               assign pts = 60
             endif
         endcase
+        comment
+          Engine parity (policy.ts matched()): only single bottles that are marked down earn 0;
+          multi-bottle sets and The House Collection earn their configured points.
+        endcomment
         if v.compare_at_price > v.price
-          assign pts = 0
+          case v.sku
+            when 'MAL-IDE-50ML', 'MAL-OLM-50ML', 'MAL-GDA-50ML'
+              assign pts = 0
+          endcase
         endif
       -%}
-      {{ v.id | json }}: {{ pts | times: fifths | divided_by: 5 }}{% unless forloop.last %},{% endunless %}
+      {{ v.id | append: "" | json }}: {{ pts | times: fifths | divided_by: 5 }}{% unless forloop.last %},{% endunless %}
     {%- endfor -%}
   }
 }

@@ -1,0 +1,22 @@
+┌─────────┬─────────────────────────────────────┬───────┬─────────┬─────────┬───────────┬──────────┐
+│ (index) │ route                               │ owner │ manager │ support │ aal1 only │ no token │
+├─────────┼─────────────────────────────────────┼───────┼─────────┼─────────┼───────────┼──────────┤
+│ 0       │ 'GET /me'                           │ 200   │ 200     │ 200     │ 401       │ 401      │
+│ 1       │ 'GET /console/overview'             │ 200   │ 200     │ 403     │ 401       │ 401      │
+│ 2       │ 'GET /console/liabilities'          │ 200   │ 200     │ 403     │ 401       │ 401      │
+│ 3       │ 'GET /console/customers'            │ 200   │ 200     │ 200     │ 401       │ 401      │
+│ 4       │ 'GET /console/c360'                 │ 200   │ 200     │ 200     │ 401       │ 401      │
+│ 5       │ 'GET /console/audit'                │ 200   │ 200     │ 403     │ 401       │ 401      │
+│ 6       │ 'GET /console/executive?preset=30d' │ 200   │ 200     │ 403     │ 401       │ 401      │
+│ 7       │ 'GET /analytics'                    │ 200   │ 200     │ 403     │ 401       │ 401      │
+│ 8       │ 'GET /fraud-review'                 │ 200   │ 200     │ 403     │ 401       │ 401      │
+│ 9       │ 'GET /benefit-requests'             │ 200   │ 200     │ 200     │ 401       │ 401      │
+│ 10      │ 'GET /console/staff'                │ 200   │ 403     │ 403     │ 401       │ 401      │
+│ 11      │ 'GET /console/finance'              │ 200   │ 403     │ 403     │ 401       │ 401      │
+│ 12      │ 'GET /console/erasure-requests'     │ 200   │ 403     │ 403     │ 401       │ 401      │
+└─────────┴─────────────────────────────────────┴───────┴─────────┴─────────┴───────────┴──────────┘
+owner /me: {"role":"owner","via":"staff","operationsEnabled":false}
+manager finance body has figures: false
+support finance body has figures: false
+forged none 401
+forged HS256 401

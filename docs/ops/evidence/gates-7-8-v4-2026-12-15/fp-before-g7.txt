@@ -1,0 +1,15 @@
+ledger 33 | 1793 | 46c8b40a99b83fe29169fb9a1ac2d4af
+balances 62e535178ed1c4ee6fb40128d00ea50f | 26
+lots 33 | 1793 | ed8614256d4881eb94a4a60ed59a9fae
+customers 29 | 35f70107fa291c45ea2f358baff9dfcb
+redemptions 0 | d41d8cd98f00b204e9800998ecf8427e
+discount_codes 0 | d41d8cd98f00b204e9800998ecf8427e
+referrals 0 | d41d8cd98f00b204e9800998ecf8427e
+earning_rules 6c5f9f9f0a9dc0395841ba4ff1f29a94
+reward_rules 6f443c113a5bd9c5d67017cc91467567
+benefits aa0221fa19da16e3dd1c30d8990fb6e1
+tier_history 0 | d41d8cd98f00b204e9800998ecf8427e
+audit 1
+erasure 0
+birthdays 0
+manual_res 0
