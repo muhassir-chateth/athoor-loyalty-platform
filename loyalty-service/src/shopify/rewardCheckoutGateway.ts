@@ -53,7 +53,7 @@ function fullPrice(line: Line): boolean {
     && (variant.compareAtPrice === null || Number(variant.compareAtPrice) <= Number(variant.price));
 }
 
-export function shopifyRewardCheckoutGateway(shop: string, token: string): RewardCheckoutGateway & MarkdownGateway {
+export function shopifyRewardCheckoutGateway(shop: string, token: string, storefrontDomain?: string): RewardCheckoutGateway & MarkdownGateway {
   const fetchWithTimeout: FetchLike = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(5000) });
   const client = new ShopifyGraphqlTransport(shop, token, fetchWithTimeout);
   const customerGid = (id: string) => `gid://shopify/Customer/${id}`;
@@ -62,9 +62,11 @@ export function shopifyRewardCheckoutGateway(shop: string, token: string): Rewar
   )).draftOrder;
   function convert(draft: Draft): CheckoutDraft {
     const url = new URL(draft.invoiceUrl);
-    const allowedHost = url.hostname === shop || url.hostname === "checkout.shopify.com";
+    // Shopify issues invoice links on the primary (custom) domain when one is set.
+    const allowedHost = url.hostname === shop || url.hostname === "checkout.shopify.com"
+      || (storefrontDomain !== undefined && storefrontDomain !== "" && url.hostname === storefrontDomain);
     if (url.protocol !== "https:" || !allowedHost || url.username || url.password || draft.lineItems.pageInfo.hasNextPage) {
-      throw new RewardCheckoutError("checkout_unavailable");
+      throw new RewardCheckoutError("checkout_unavailable", `invoice url rejected (host ${url.hostname})`);
     }
     const lines = draft.lineItems.nodes.map(line => ({
       fullPrice: fullPrice(line),
@@ -145,7 +147,7 @@ export function shopifyRewardCheckoutGateway(shop: string, token: string): Rewar
         calculatedDraftOrder { lineItems { ${LINE_FIELDS} } } userErrors { message }
       } }`, { input: { ...base, lineItems: items } });
       const quoted = quote.calculatedDraftOrder?.lineItems;
-      if (quote.userErrors.length || !quoted || quoted.length !== items.length) throw new RewardCheckoutError("checkout_unavailable");
+      if (quote.userErrors.length || !quoted || quoted.length !== items.length) throw new RewardCheckoutError("checkout_unavailable", `draft quote errors ${JSON.stringify(quote.userErrors).slice(0, 160)} lines ${quoted?.length}/${items.length}`);
 
       let remaining = amountPence;
       const lineItems: Array<Record<string, unknown>> = [];
@@ -154,7 +156,7 @@ export function shopifyRewardCheckoutGateway(shop: string, token: string): Rewar
         const variant = line?.variant;
         if (!line || !variant?.availableForSale || variant.requiresComponents || variant.product.isGiftCard ||
             variant.product.status !== "ACTIVE" || line.quantity !== item.quantity) {
-          throw new RewardCheckoutError("checkout_unavailable");
+          throw new RewardCheckoutError("checkout_unavailable", "line not purchasable");
         }
         const price = pence(line.originalUnitPriceSet);
         const push = (quantity: number, discount = 0) => {
@@ -184,14 +186,14 @@ export function shopifyRewardCheckoutGateway(shop: string, token: string): Rewar
       }>("mutation ($input: DraftOrderInput!) { draftOrderCreate(input: $input) { draftOrder { id } userErrors { message } } }",
         { input: { ...base, lineItems } });
       const id = result.draftOrder?.id;
-      if (!id || result.userErrors.length) throw new RewardCheckoutError("checkout_unavailable");
+      if (!id || result.userErrors.length) throw new RewardCheckoutError("checkout_unavailable", `draft creation errors ${JSON.stringify(result.userErrors).slice(0, 160)}`);
       try {
         const { draftOrderUpdate: updated } = await client.request<{
           draftOrderUpdate: { draftOrder: Draft | null; userErrors: unknown[] };
         }>(`mutation ($id: ID!, $input: DraftOrderInput!) {
           draftOrderUpdate(id: $id, input: $input) { draftOrder { ${DRAFT_FIELDS} } userErrors { message } }
         }`, { id, input: { presentmentCurrencyCode: "GBP", tags: [manualRewardDraftTag(id)] } });
-        if (!updated.draftOrder || updated.userErrors.length) throw new RewardCheckoutError("checkout_unavailable");
+        if (!updated.draftOrder || updated.userErrors.length) throw new RewardCheckoutError("checkout_unavailable", `draft tagging errors ${JSON.stringify(updated.userErrors).slice(0, 160)}`);
         return convert(updated.draftOrder);
       } catch (error) {
         await remove(id).catch(() => undefined);

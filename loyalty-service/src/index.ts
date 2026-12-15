@@ -347,7 +347,7 @@ async function main(): Promise<void> {
     }
   }
   const checkoutGateway = markdownReady && liveAdminToken && process.env.LIVE_GUARDED_REWARD_CHECKOUT === "true"
-    ? shopifyRewardCheckoutGateway(config.shopify.shopDomain, await liveAdminToken())
+    ? shopifyRewardCheckoutGateway(config.shopify.shopDomain, await liveAdminToken(), config.shopify.storefrontDomain)
     : undefined;
 
   // Shared by the metafield writer below and /health (failed cache writes are visible).
