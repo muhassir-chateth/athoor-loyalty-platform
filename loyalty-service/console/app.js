@@ -102,8 +102,22 @@
   }
   const field = (label, name, type, auto, extra = {}) => [h("label", { for: "f_" + name }, label), h("input", { id: "f_" + name, name, type, autocomplete: auto, required: true, ...extra })];
   function loginView(msg) {
+    const forgot = h("button", { class: "btn2", type: "button", style: "margin-top:12px", onclick: () => resetView() }, "Forgot your password?");
     panel("Sign in", msg || "Private access for authorised Athoor staff.", [...field("Email", "email", "email", "username"), ...field("Password", "password", "password", "current-password")], "Continue", async (fd) => {
-      setSession(await auth("/token?grant_type=password", { body: { email: fd.get("email"), password: fd.get("password") }, token: S.cfg.supabaseAnonKey })); await mfaStep();
+      const email = String(fd.get("email") || "").trim().toLowerCase();
+      try { setSession(await auth("/token?grant_type=password", { body: { email, password: fd.get("password") }, token: S.cfg.supabaseAnonKey })); }
+      catch (x) { if (/invalid login credentials/i.test(x.message)) throw new Error("The email or password is not correct. Check both, or use \u201cForgot your password?\u201d below."); throw x; }
+      await mfaStep();
+    });
+    const form = document.querySelector("form.auth"); if (form) form.appendChild(forgot);
+  }
+  // Password reset: Supabase emails a one-time link back to /console (handled as type=recovery below).
+  // The response is identical whether or not the email has an account, and MFA is still required afterwards.
+  function resetView() {
+    panel("Reset your password", "Enter your staff email. If it has an account, we will email a secure link to choose a new password.", [...field("Email", "email", "email", "username")], "Send reset link", async (fd) => {
+      const email = String(fd.get("email") || "").trim().toLowerCase();
+      await auth("/recover?redirect_to=" + encodeURIComponent(location.origin + "/console"), { body: { email }, token: S.cfg.supabaseAnonKey });
+      loginView("If that email belongs to a staff account, a reset link is on its way. Open it on this device, choose a new password, then sign in.");
     });
   }
   function setPasswordView(kind) {
