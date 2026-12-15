@@ -119,8 +119,16 @@ export interface ExpiryAudit { record(entry: ExpiryRecord): Promise<void> }
  * Each customer is processed under the same row lock as start/cancel, so an
  * expiry cannot race a new checkout or a manual release for that customer.
  */
+/**
+ * Missed-webhook fallback: given a draft that no longer exists in Shopify, run the SAME
+ * verified release as the signed draft_orders/delete handler (it re-checks Shopify for a
+ * linked paid order before returning anything). Returns true when the points were released.
+ */
+export type ConfirmDeletedDraft = (draftId: string) => Promise<boolean>;
+
 export async function releaseExpiredRewardCheckouts(
   db: Transactor, checkout: RewardCheckoutGateway, holdHours: number, audit?: ExpiryAudit, now: Date = new Date(),
+  confirmDeleted?: ConfirmDeletedDraft,
 ): Promise<ExpiryRecord[]> {
   const cutoff = new Date(now.getTime() - holdHours * 3600_000);
   const due = await db.transaction(async tx => (await tx.query<{ draft_id: string; customer_id: string }>(
@@ -150,6 +158,17 @@ export async function releaseExpiredRewardCheckouts(
       });
     } catch (err) {
       rec = { ...rec, reason: `error: ${String((err as Error)?.message ?? err).slice(0, 120)}` };
+    }
+    // Shopify may have deleted the draft while the service was asleep and every
+    // deletion webhook retry failed: re-run the verified release ourselves.
+    if (rec.outcome === "skipped" && rec.reason.startsWith("draft not open") && confirmDeleted) {
+      try {
+        if ((await checkout.read(row.draft_id)) === null && await confirmDeleted(row.draft_id)) {
+          rec = { ...rec, outcome: "released", reason: "draft already deleted; deletion verified with Shopify (no paid order) and points returned" };
+        }
+      } catch (err) {
+        rec = { ...rec, reason: `fallback error: ${String((err as Error)?.message ?? err).slice(0, 120)}` };
+      }
     }
     out.push(rec);
     if (rec.outcome !== "skipped" || rec.reason !== "no longer reserved") await audit?.record(rec).catch(() => undefined);

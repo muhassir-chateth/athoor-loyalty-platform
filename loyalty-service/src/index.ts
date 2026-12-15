@@ -966,6 +966,16 @@ async function main(): Promise<void> {
   if (checkoutGateway) {
     const holdHours = rewardCheckoutHoldHours();
     await scheduler.schedule(REWARD_CHECKOUT_EXPIRY_JOB, "20 * * * *", async () => {
+      const confirmDeleted = verifyManualCancellation
+        ? async (draftId: string) => {
+            const numeric = draftId.split("/").pop();
+            const released = await handleManualDraftDeleted(
+              { topic: "draft_orders/delete", shopDomain, payload: { id: numeric }, webhookId: `expiry-fallback:${draftId}` } as never,
+              { repo: ledgerRepo, transactor, query: pool, verifyCancellation: verifyManualCancellation, shopDomain },
+            );
+            return released !== undefined;
+          }
+        : undefined;
       const results = await releaseExpiredRewardCheckouts(transactor, checkoutGateway, holdHours, {
         record: async (r) => {
           await auditRecorder.record({
@@ -975,7 +985,7 @@ async function main(): Promise<void> {
             detail: { action: "reward_checkout_expiry", draftId: r.draftId, outcome: r.outcome, reason: r.reason, holdHours },
           });
         },
-      });
+      }, new Date(), confirmDeleted);
       if (results.length) app.log.info({ rewardCheckoutExpiry: results.map((r) => ({ outcome: r.outcome, reason: r.reason })) }, "reward checkout expiry run");
     });
   }
