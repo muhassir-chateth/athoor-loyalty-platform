@@ -18,7 +18,7 @@ export interface RewardCheckoutGateway {
 }
 
 export class RewardCheckoutError extends Error {
-  constructor(readonly code: "insufficient_points" | "active_checkout" | "no_eligible_items" | "checkout_unavailable") {
+  constructor(readonly code: "insufficient_points" | "active_checkout" | "no_eligible_items" | "checkout_unavailable", readonly detail?: string) {
     super(code);
   }
 }
