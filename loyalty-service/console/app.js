@@ -135,8 +135,48 @@
     const enrol = await auth("/factors", { body: { factor_type: "totp", friendly_name: "Athoor Suite " + new Date().toISOString().slice(0, 16) } });
     challengeView(enrol.id, true, enrol.totp);
   }
+  // Supabase returns the QR as raw SVG markup (or an unescaped SVG data URL), which browsers will
+  // not load as an <img> source. Encode it as a well-formed data URL (allowed by img-src data:).
+  function qrSource(qr) {
+    const s = String(qr || "").trim();
+    if (s.startsWith("<")) return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s); // raw SVG markup
+    const comma = s.indexOf(",");
+    if (!s.startsWith("data:image/svg+xml") || comma < 0) return s;
+    if (/;base64,/.test(s.slice(0, comma + 1))) return s;
+    let svg = s.slice(comma + 1); try { if (/%3C/i.test(svg)) svg = decodeURIComponent(svg); } catch (_) {}
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+  // RFC 4648 Base32 as authenticator apps expect it: A–Z and 2–7, no padding or spaces.
+  function totpKey(secret) {
+    const k = String(secret || "").toUpperCase().replace(/[\s=-]/g, "");
+    return /^[A-Z2-7]{16,128}$/.test(k) ? k : null;
+  }
+  async function restartEnrolment(factorId) {
+    await auth("/factors/" + factorId, { method: "DELETE" }).catch(() => {});
+    await mfaStep();
+  }
   function challengeView(factorId, enrolling, totp) {
-    const extra = enrolling ? h("div", {}, h("p", { class: "small" }, "Scan this code with your authenticator app, then enter the 6-digit code."), h("div", { class: "qr" }, h("img", { src: totp.qr_code, alt: "Authenticator set-up QR code" })), h("p", { class: "small muted" }, "Can't scan? Enter this key manually:"), h("code", { class: "secret" }, totp.secret)) : null;
+    let extra = null;
+    if (enrolling) {
+      const key = totpKey(totp && totp.secret);
+      if (!key) { restartEnrolment(factorId).catch((e) => render(h("p", { class: "err center pad" }, "Set-up could not start: " + e.message))); return; }
+      const img = h("img", { src: qrSource(totp.qr_code), alt: "Authenticator set-up QR code", width: 176, height: 176 });
+      const qrNote = h("p", { class: "small muted", hidden: true }, "The QR code could not be shown. Use the set-up key below instead.");
+      img.addEventListener("error", () => { img.hidden = true; qrNote.hidden = false; });
+      const copied = h("span", { class: "small muted", role: "status", "aria-live": "polite" });
+      const copy = h("button", { class: "btn2", type: "button", onclick: async () => {
+        try { await navigator.clipboard.writeText(key); copied.textContent = " Copied. Paste it into your authenticator app, then clear your clipboard."; }
+        catch (_) { copied.textContent = " Copy is not available in this browser; type the key shown above."; }
+      } }, "Copy key");
+      const fresh = h("button", { class: "btn2", type: "button", style: "margin-left:8px", onclick: () => restartEnrolment(factorId) }, "Start again with a new key");
+      extra = h("div", {},
+        h("p", { class: "small" }, "Scan this code with your authenticator app, then enter the 6-digit code."),
+        h("div", { class: "qr" }, img), qrNote,
+        h("p", { class: "small muted" }, "Can't scan? In your authenticator app choose “Enter a setup key”, type of key “Time based”, and enter:"),
+        h("code", { class: "secret", "aria-label": "Set-up key" }, key.replace(/(.{4})/g, "$1 ").trim()),
+        h("p", {}, copy, fresh, copied),
+        h("p", { class: "small muted" }, "Keep this key private. Do not screenshot or share it."));
+    }
     panel(enrolling ? "Set up two-step verification" : "Two-step verification", enrolling ? "Required for every account." : "Enter the 6-digit code from your authenticator app.",
       field("Authenticator code", "code", "text", "one-time-code", { inputmode: "numeric", pattern: "[0-9]{6}", maxlength: 6 }), "Verify", async (fd) => {
         const code = String(fd.get("code") || "").replace(/\s/g, ""); if (!/^\d{6}$/.test(code)) throw new Error("Enter the 6-digit code.");

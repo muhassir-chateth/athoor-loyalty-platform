@@ -87,7 +87,7 @@ input{width:100%;padding:11px 12px;border:1px solid #ddd3c3;border-radius:9px;fo
 .btn{display:inline-block;margin-top:18px;width:100%;padding:11px;border:0;border-radius:9px;background:var(--char);color:#f5efe4;font:500 13.5px var(--sans);letter-spacing:.04em;cursor:pointer}.btn:disabled{opacity:.6}.btn:focus-visible{outline:2px solid var(--gold2);outline-offset:2px}
 .err{color:var(--bad);font-size:12.5px;margin-top:10px;min-height:1em}
 .qr{display:flex;justify-content:center;margin:12px 0}.qr img{width:176px;height:176px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px}
-code.secret{display:block;word-break:break-all;background:var(--champ);padding:8px;border-radius:6px;font-size:12px}
+code.secret{display:block;word-break:normal;overflow-wrap:anywhere;background:var(--champ);padding:10px 12px;border-radius:6px;font:600 15px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;user-select:all}
 .notes{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:12px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .authshell main{max-width:none;margin:0 auto}
