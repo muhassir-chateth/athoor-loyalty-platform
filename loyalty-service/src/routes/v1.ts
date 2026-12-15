@@ -55,6 +55,15 @@ import { registerStagingAccessAudit, type StagingAccessAudit } from "../privacy/
 /**
  * Options accepted by the `/v1` router.
  */
+
+/**
+ * Which deps serve the code-based `POST /v1/redeem`. When the guarded reward
+ * checkout is live it replaces codes, unless the transition flag keeps both.
+ */
+export function legacyRedeemDeps<T>(opts: { rewardCheckout?: unknown; keepLegacyRewardCodes?: boolean; redeemDeps?: T }): T | undefined {
+  return opts.rewardCheckout && opts.keepLegacyRewardCodes !== true ? undefined : opts.redeemDeps;
+}
+
 export interface V1RouterOptions {
   /** When not true (the launch default), portal writes to identity, consent and addresses are refused. */
   accountEditingEnabled?: boolean;
@@ -107,6 +116,12 @@ export interface V1RouterOptions {
    */
   balanceSource?: CustomerBalanceSource;
   rewardCheckout?: RewardCheckoutService;
+  /**
+   * Transition only: keep the original code-based `POST /v1/redeem` while the
+   * guarded reward checkout is also live, so a storefront that has not yet been
+   * switched keeps working. Default false (checkout replaces codes).
+   */
+  keepLegacyRewardCodes?: boolean;
   /**
    * Loads a page of a customer's ledger history + total count for
    * `GET /v1/history` (task 6.4). Defaults inside the history route to an empty
@@ -486,7 +501,7 @@ export async function v1Routes(app: FastifyInstance, opts: V1RouterOptions = {})
   // deps are wired in index.ts.
   if (opts.privilegeV4) registerPrivilegeRoutes(app, opts.privilegeV4);
   if (opts.rewardCheckout) registerRewardCheckoutRoutes(app, opts.rewardCheckout);
-  const redeemDeps = opts.rewardCheckout ? undefined : opts.redeemDeps;
+  const redeemDeps = legacyRedeemDeps(opts);
   app.post(
     "/redeem",
     { preHandler: [createRedemptionRateLimiter(opts.redeemRateLimit)] },

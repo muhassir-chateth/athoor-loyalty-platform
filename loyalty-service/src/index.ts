@@ -364,6 +364,7 @@ async function main(): Promise<void> {
       },
     } : undefined,
     rewardCheckout: checkoutGateway ? createRewardCheckoutService(transactor, ledgerRepo, checkoutGateway) : undefined,
+    keepLegacyRewardCodes: process.env.REWARD_CODES_DURING_CHECKOUT_TRANSITION === "true",
     guardedMarkdown: checkoutGateway ? createGuardedMarkdown(transactor, checkoutGateway) : undefined,
     rewardCheckoutReadiness: liveDraftCancellation ? { cancellationReady, markdownReady } : undefined,
     webhookEventStore,
