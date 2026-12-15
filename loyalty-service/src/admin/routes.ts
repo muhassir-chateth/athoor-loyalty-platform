@@ -41,7 +41,7 @@ import { GuardedMarkdownError, type GuardedMarkdown } from "../redemption/guarde
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { OperationKeyMismatchError, OperationReplayError, PossibleDuplicateError } from "./adjustments.js";
+import { AdjustmentCustomerNotFoundError, isForeignKeyViolation, OperationKeyMismatchError, OperationReplayError, PossibleDuplicateError } from "./adjustments.js";
 import { registerAdminAuth, type AdminAuthenticator, type AdminCtx } from "./adminAuth.js";
 import {
   InMemoryAdminAdjustmentService,
@@ -198,6 +198,10 @@ function replyForKnownError(reply: FastifyReply, err: unknown): FastifyReply | n
   }
   if (err instanceof InvalidActionError) {
     return reply.code(400).send({ error: err.code, message: err.message });
+  }
+  if (isForeignKeyViolation(err)) {
+    const e = new AdjustmentCustomerNotFoundError();
+    return reply.code(404).send({ error: e.code, message: e.message });
   }
   return null;
 }

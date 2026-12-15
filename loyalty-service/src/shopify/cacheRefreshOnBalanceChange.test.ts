@@ -67,6 +67,9 @@ class FakeDb implements Queryable {
     if (text.includes("INSERT INTO point_lots")) {
       return ok([] as unknown as R[]);
     }
+    if (text.includes("FROM point_lots") && text.includes("FOR UPDATE")) {
+      return ok([] as unknown as R[]); // negative adjustment: no spendable lots in this fake
+    }
     throw new Error(`Unexpected query: ${text}`);
   }
 
