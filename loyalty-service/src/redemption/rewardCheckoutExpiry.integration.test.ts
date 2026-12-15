@@ -95,6 +95,25 @@ d("reward checkout expiry (Postgres)", () => {
     expect(await status(r.draftId)).toBe("reserved");
   });
 
+  it("missed deletion webhook: a draft already gone from Shopify is released through the verified handler", async () => {
+    const gone = await reservation(90, "unknown");
+    const kept = await reservation(90, "unknown");
+    const confirmed: string[] = [];
+    const gw = { ...gateway, read: async (id: string) => (id === gone.draftId ? null : ({ id } as any)) };
+    const res = await releaseExpiredRewardCheckouts(db, gw, 48, undefined, new Date(), async (id) => { confirmed.push(id); return true; });
+    expect(res.find((x) => x.draftId === gone.draftId)?.outcome).toBe("released");
+    expect(confirmed).toEqual([gone.draftId]); // a draft that still exists is never force-released
+    expect(res.find((x) => x.draftId === kept.draftId)?.outcome).toBe("skipped");
+  });
+
+  it("if Shopify cannot confirm the deletion, the reservation stays reserved", async () => {
+    const r = await reservation(90, "unknown");
+    const gw = { ...gateway, read: async () => null };
+    const res = await releaseExpiredRewardCheckouts(db, gw, 48, undefined, new Date(), async () => false);
+    expect(res.find((x) => x.draftId === r.draftId)?.outcome).toBe("skipped");
+    expect(await status(r.draftId)).toBe("reserved");
+  });
+
   it("hold hours default to 48 and accept a sane override only", () => {
     expect(rewardCheckoutHoldHours({})).toBe(48);
     expect(rewardCheckoutHoldHours({ REWARD_CHECKOUT_HOLD_HOURS: "24" })).toBe(24);
