@@ -118,6 +118,11 @@ class FakeDb implements Queryable {
       });
       return this.result<R>([]);
     }
+    // A negative adjustment locks the customer's spendable lots before debiting them;
+    // this fake holds no spendable lots, so nothing is consumed.
+    if (text.includes("FROM point_lots") && text.includes("FOR UPDATE")) {
+      return this.result<R>([]);
+    }
     throw new Error(`Unexpected query in FakeDb: ${text}`);
   }
 

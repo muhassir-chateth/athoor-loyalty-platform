@@ -32,6 +32,7 @@
  */
 import type { LedgerEntry, LedgerRepository, Queryable } from "../ledger/repository.js";
 import { createExpiringPointLot } from "../ledger/pointLots.js";
+import { consumeLotsFifo } from "../ledger/balance.js";
 import type { MetafieldCacheEnqueuer } from "../shopify/metafieldCache.js";
 import type { AuditRecord, AuditTrailRecorder } from "./auditTrail.js";
 import type { AdminCtx } from "./adminAuth.js";
@@ -284,6 +285,33 @@ export async function reserveStaffOperation(tx: { query: (sql: string, values?: 
   }
   await tx.query(OP_RESERVE_SQL, [op.key, operation, op.staffRef, customerId, fingerprint, Boolean(op.confirmDuplicate)]);
 }
+const SELECT_DEBITABLE_LOTS_SQL = `
+  SELECT remaining_points FROM point_lots
+   WHERE customer_id = $1 AND remaining_points > 0 AND (expires_at IS NULL OR expires_at > $2)
+   FOR UPDATE`;
+/**
+ * Consumes up to `amount` points from the customer's spendable lots (FIFO) inside
+ * the adjustment transaction. Lots are locked first so the amount taken never
+ * exceeds what remains; any part of the debit not backed by a lot (for example
+ * a balance that pre-dates lots) is left as a plain ledger debit, as before.
+ */
+export async function consumeLotsForDebit(tx: Queryable, customerId: string, amount: number, asOf: Date): Promise<number> {
+  const res = await tx.query<{ remaining_points: string | number }>(SELECT_DEBITABLE_LOTS_SQL, [customerId, asOf]);
+  const available = (res?.rows ?? []).reduce((a, r) => a + Number(r.remaining_points), 0);
+  const take = Math.min(amount, available);
+  if (take > 0) await consumeLotsFifo(customerId, take, tx, asOf);
+  return take;
+}
+export class AdjustmentCustomerNotFoundError extends Error {
+  readonly code = "customer_not_found" as const;
+  constructor() { super("No loyalty member exists with that customerId."); this.name = "AdjustmentCustomerNotFoundError"; }
+}
+/** True for Postgres foreign-key violations (e.g. an adjustment for a customer id that does not exist). */
+export const isForeignKeyViolation = (err: unknown): boolean => {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null;
+  return e?.code === "23503" || e?.cause?.code === "23503";
+};
+
 export const adjustmentFingerprint = (points: number, reason: string) => `adj:${points}:${reason.trim().toLowerCase().replace(/\s+/g, " ")}`;
 export const creditFingerprint = (points: number, action: string) => `cred:${action}:${points}`;
 
@@ -311,8 +339,11 @@ export async function applyAdjustment(
 
     // A positive adjustment credits the customer, so back it with a matching
     // 12-month Point_Lot to keep the credited points spendable (Req 10.2a,
-    // Req 1.3a, Property 17). A negative adjustment creates no lot.
+    // Req 1.3a, Property 17). A negative adjustment creates no lot; instead it
+    // consumes the customer's spendable lots oldest-first, so a later expiry
+    // scan cannot deduct the same points a second time.
     await createExpiringPointLot(tx, input.customerId, entry);
+    if (points < 0) await consumeLotsForDebit(tx, input.customerId, -points, entry.createdAt);
 
     if (input.operation) await (tx as any).query(OP_LINK_SQL, [input.operation.key, entry.id]);
     const audit = await deps.audit.record(
