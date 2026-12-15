@@ -32,6 +32,7 @@
  */
 import type { LedgerEntry, LedgerRepository, Queryable } from "../ledger/repository.js";
 import { createExpiringPointLot } from "../ledger/pointLots.js";
+import { V4_RULES } from "../privilege/ruleVersion.js";
 import { consumeLotsFifo } from "../ledger/balance.js";
 import type { MetafieldCacheEnqueuer } from "../shopify/metafieldCache.js";
 import type { AuditRecord, AuditTrailRecorder } from "./auditTrail.js";
@@ -183,6 +184,13 @@ export interface AdjustmentInput {
   points: number;
   /** A 1–500 char reason for the adjustment. */
   reason: string;
+  /**
+   * Under V4 only: which balance the staff change applies to. "v4" (default) = new
+   * Athoor Privilege points (V4 rewards, never expire); "legacy" = a correction to the
+   * customer's earlier-programme balance (original rewards kept, never expires).
+   * Ignored while the legacy rules are active (behaviour unchanged).
+   */
+  pool?: StaffPool;
 }
 
 /** Input for a manual credit for a non-automatable action (Req 10.4). */
@@ -207,6 +215,34 @@ export interface AdjustmentResult {
   audit: AuditRecord;
 }
 
+/** Which balance a staff change applies to under V4. */
+export type StaffPool = "v4" | "legacy";
+/** Ledger reasons for V4 staff entries carry this prefix, so every reader (reconciliation) can tell the pool. */
+export const V4_STAFF_ADJUSTMENT_PREFIX = "v4_staff_adjustment: ";
+export const V4_STAFF_CREDIT_PREFIX = "v4_staff_credit: ";
+export class LegacyCorrectionError extends Error {
+  readonly code = "legacy_correction_not_allowed" as const;
+  constructor() { super("A correction to earlier-programme points needs a customer who already holds or held earlier-programme points."); this.name = "LegacyCorrectionError"; }
+}
+/** The pool a staff change uses: undefined = legacy rules active (unchanged behaviour). */
+export function staffPoolFor(v4Active: boolean | undefined, requested?: StaffPool): StaffPool | undefined {
+  if (!v4Active) return undefined;
+  return requested === "legacy" ? "legacy" : "v4";
+}
+const INSERT_NON_EXPIRING_LOT_SQL = `
+  INSERT INTO point_lots (customer_id, ledger_entry_id, original_points, remaining_points, earned_at, expires_at, rule_version)
+  VALUES ($1, $2, $3, $3, $4, NULL, $5)`;
+/** Backs a positive staff entry with a lot: 12-month expiry under legacy rules; never-expiring V4 or legacy lot under V4. */
+async function createStaffLot(tx: Queryable, customerId: string, entry: LedgerEntry, pool: StaffPool | undefined): Promise<void> {
+  if (entry.points <= 0) return;
+  if (pool === undefined) { await createExpiringPointLot(tx, customerId, entry); return; }
+  await tx.query(INSERT_NON_EXPIRING_LOT_SQL, [customerId, entry.id, entry.points, entry.createdAt, pool === "v4" ? V4_RULES : null]);
+}
+async function assertLegacyHistory(tx: Queryable, customerId: string): Promise<void> {
+  const r = await tx.query<{ n: string | number }>("SELECT count(*) AS n FROM point_lots WHERE customer_id = $1 AND rule_version IS NULL", [customerId]);
+  if (Number(r?.rows?.[0]?.n ?? 0) === 0) throw new LegacyCorrectionError();
+}
+
 /** Dependencies shared by the adjustment/credit operations. */
 export interface AdjustmentDeps {
   /** The append-only ledger repository (task 2.1) — the only ledger writer. */
@@ -215,6 +251,8 @@ export interface AdjustmentDeps {
   audit: AuditTrailRecorder;
   /** Runs the ledger append + audit append inside one transaction. */
   transactor: Transactor;
+  /** True when THE ATHOOR PRIVILEGE V4.0 rules are active (staff points then follow V4; see StaffPool). */
+  v4Active?: boolean;
   /**
    * OPTIONAL Metafield_Cache refresh enqueuer (Req 13.5a). An adjustment or
    * manual credit changes the customer's Balance, so the display cache is
@@ -288,6 +326,7 @@ export async function reserveStaffOperation(tx: { query: (sql: string, values?: 
 const SELECT_DEBITABLE_LOTS_SQL = `
   SELECT remaining_points FROM point_lots
    WHERE customer_id = $1 AND remaining_points > 0 AND (expires_at IS NULL OR expires_at > $2)
+     AND ($3::text IS NULL OR ($3 = 'legacy' AND rule_version IS NULL) OR ($3 = 'v4' AND rule_version = $4))
    FOR UPDATE`;
 /**
  * Consumes up to `amount` points from the customer's spendable lots (FIFO) inside
@@ -295,11 +334,11 @@ const SELECT_DEBITABLE_LOTS_SQL = `
  * exceeds what remains; any part of the debit not backed by a lot (for example
  * a balance that pre-dates lots) is left as a plain ledger debit, as before.
  */
-export async function consumeLotsForDebit(tx: Queryable, customerId: string, amount: number, asOf: Date): Promise<number> {
-  const res = await tx.query<{ remaining_points: string | number }>(SELECT_DEBITABLE_LOTS_SQL, [customerId, asOf]);
+export async function consumeLotsForDebit(tx: Queryable, customerId: string, amount: number, asOf: Date, pool?: StaffPool): Promise<number> {
+  const res = await tx.query<{ remaining_points: string | number }>(SELECT_DEBITABLE_LOTS_SQL, [customerId, asOf, pool ?? null, V4_RULES]);
   const available = (res?.rows ?? []).reduce((a, r) => a + Number(r.remaining_points), 0);
   const take = Math.min(amount, available);
-  if (take > 0) await consumeLotsFifo(customerId, take, tx, asOf);
+  if (take > 0) await consumeLotsFifo(customerId, take, tx, asOf, pool);
   return take;
 }
 export class AdjustmentCustomerNotFoundError extends Error {
@@ -323,15 +362,17 @@ export async function applyAdjustment(
   // Validate FIRST so a bad request creates nothing (Req 10.3).
   const reason = validateReason(input.reason);
   const points = assertNonZeroInteger(input.points);
-
+  const pool = staffPoolFor(deps.v4Active, input.pool);
+  const storedReason = pool === "v4" ? V4_STAFF_ADJUSTMENT_PREFIX + reason : reason;
   const result = await deps.transactor(async (tx) => {
+    if (pool === "legacy" && points > 0) await assertLegacyHistory(tx, input.customerId);
     if (input.operation) await reserveStaffOperation(tx as any, "adjustment", input.customerId, adjustmentFingerprint(points, reason), input.operation);
     const entry = await deps.repo.append(
       {
         customerId: input.customerId,
         entryType: "adjust",
         points,
-        reason,
+        reason: storedReason,
         sourceEventId: adminActorTag(admin.adminUserId),
       },
       tx,
@@ -342,8 +383,8 @@ export async function applyAdjustment(
     // Req 1.3a, Property 17). A negative adjustment creates no lot; instead it
     // consumes the customer's spendable lots oldest-first, so a later expiry
     // scan cannot deduct the same points a second time.
-    await createExpiringPointLot(tx, input.customerId, entry);
-    if (points < 0) await consumeLotsForDebit(tx, input.customerId, -points, entry.createdAt);
+    await createStaffLot(tx, input.customerId, entry, pool);
+    if (points < 0) await consumeLotsForDebit(tx, input.customerId, -points, entry.createdAt, pool);
 
     if (input.operation) await (tx as any).query(OP_LINK_SQL, [input.operation.key, entry.id]);
     const audit = await deps.audit.record(
@@ -355,6 +396,7 @@ export async function applyAdjustment(
         detail: {
           points,
           reason,
+          ...(pool ? { pool } : {}),
           adjustmentTimestamp: entry.createdAt.toISOString(),
         },
       },
@@ -398,6 +440,7 @@ export async function grantManualCredit(
     throw new InvalidAmountError("A manual credit must be a positive point amount.");
   }
 
+  const pool = staffPoolFor(deps.v4Active, "v4");
   const result = await deps.transactor(async (tx) => {
     if (input.operation) await reserveStaffOperation(tx as any, "manual_credit", input.customerId, creditFingerprint(points, action), input.operation);
     const entry = await deps.repo.append(
@@ -407,7 +450,7 @@ export async function grantManualCredit(
         points,
         // The reason identifies the action (Req 10.4); the action is also
         // captured structurally in the audit detail below.
-        reason,
+        reason: pool === "v4" ? V4_STAFF_CREDIT_PREFIX + reason : reason,
         sourceEventId: adminActorTag(admin.adminUserId),
       },
       tx,
@@ -415,7 +458,7 @@ export async function grantManualCredit(
 
     // Manual credits are always positive, so every one gets a matching
     // 12-month Point_Lot (Req 10.4, Req 1.3a, Property 17).
-    await createExpiringPointLot(tx, input.customerId, entry);
+    await createStaffLot(tx, input.customerId, entry, pool);
 
     if (input.operation) await (tx as any).query(OP_LINK_SQL, [input.operation.key, entry.id]);
     const audit = await deps.audit.record(

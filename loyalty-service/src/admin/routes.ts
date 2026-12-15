@@ -41,7 +41,7 @@ import { GuardedMarkdownError, type GuardedMarkdown } from "../redemption/guarde
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { AdjustmentCustomerNotFoundError, isForeignKeyViolation, OperationKeyMismatchError, OperationReplayError, PossibleDuplicateError } from "./adjustments.js";
+import { AdjustmentCustomerNotFoundError, isForeignKeyViolation, LegacyCorrectionError, OperationKeyMismatchError, OperationReplayError, PossibleDuplicateError } from "./adjustments.js";
 import { registerAdminAuth, type AdminAuthenticator, type AdminCtx } from "./adminAuth.js";
 import {
   InMemoryAdminAdjustmentService,
@@ -178,6 +178,8 @@ const AdjustmentBodySchema = z.object({
   // Reason is validated for 1–500 chars by the core (single source of truth);
   // here we only require a string so a wrong type is a clean 400.
   reason: z.string(),
+  // V4 only: "v4" (default) new Athoor Privilege points; "legacy" = correction to earlier-programme points.
+  pool: z.enum(["v4", "legacy"]).optional(),
 });
 
 /** Request body for POST /v1/admin/credits (Req 10.4). */
@@ -198,6 +200,9 @@ function replyForKnownError(reply: FastifyReply, err: unknown): FastifyReply | n
   }
   if (err instanceof InvalidActionError) {
     return reply.code(400).send({ error: err.code, message: err.message });
+  }
+  if (err instanceof LegacyCorrectionError) {
+    return reply.code(409).send({ error: err.code, message: err.message });
   }
   if (isForeignKeyViolation(err)) {
     const e = new AdjustmentCustomerNotFoundError();
@@ -443,6 +448,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
           customerId: parsed.data.customerId,
           points: parsed.data.points,
           reason: parsed.data.reason,
+          pool: parsed.data.pool,
           operation: staffOperationOf(req),
         },
         admin,
