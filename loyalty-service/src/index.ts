@@ -572,6 +572,7 @@ async function main(): Promise<void> {
       repo: ledgerRepo,
       audit: auditRecorder,
       transactor: adminTransactor,
+      v4Active: isV4Active(),
       get metafieldEnqueuer() {
         return metafieldEnqueuer;
       },

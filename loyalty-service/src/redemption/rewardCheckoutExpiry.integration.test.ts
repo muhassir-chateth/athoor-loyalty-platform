@@ -42,7 +42,11 @@ d("reward checkout expiry (Postgres)", () => {
   }
   const status = async (id: string) => (await pool.query("SELECT status FROM manual_reward_reservations WHERE draft_id = $1", [id])).rows[0].status;
 
-  beforeAll(() => { pool = new pg.Pool({ connectionString: url, max: 6 }); });
+  beforeAll(async () => {
+    pool = new pg.Pool({ connectionString: url, max: 6 });
+    // The throwaway DB persists across runs: retire earlier runs' fixtures so each sweep sees only this run.
+    await pool.query("UPDATE manual_reward_reservations SET status = 'cancelled' WHERE status = 'reserved' AND cancellation_tag LIKE 'athoor-reward-test-%'");
+  });
   afterAll(async () => { await pool?.end(); });
 
   it("revokes an unpaid checkout past the hold, leaves points to the verified deletion event", async () => {

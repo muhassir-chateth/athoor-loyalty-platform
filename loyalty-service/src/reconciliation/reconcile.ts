@@ -221,18 +221,26 @@ const LOAD_CUSTOMER_SQL = `
 `;
 
 const LOAD_LOTS_SQL = `
-  SELECT id, original_points, remaining_points, earned_at, expires_at
+  SELECT id, original_points, remaining_points, earned_at, expires_at, rule_version
   FROM point_lots
   WHERE customer_id = $1
   ORDER BY earned_at ASC, ctid ASC
 `;
 
 const LOAD_DEBITS_SQL = `
-  SELECT entry_type, points, point_lot_id, created_at
+  SELECT entry_type, points, point_lot_id, created_at, reason, source_event_id
   FROM ledger_entries
-  WHERE customer_id = $1 AND points < 0
+  WHERE customer_id = $1 AND (points < 0 OR reason = 'manual_reward_cancelled')
   ORDER BY created_at ASC, id ASC
 `;
+/** The exact lots a cancelled reward checkout returned its points to (manualReservations.ts). */
+const LOAD_RESERVATION_LOTS_SQL = `
+  SELECT l.draft_id, l.lot_id, l.points
+  FROM manual_reward_reservation_lots l JOIN manual_reward_reservations r ON r.draft_id = l.draft_id
+  WHERE r.customer_id = $1
+`;
+/** Ledger reasons written by THE ATHOOR PRIVILEGE V4.0 (and V4 staff entries) all start with this. */
+const V4_REASON_PREFIX = "v4_";
 
 const UPDATE_CUSTOMER_CACHE_SQL = `
   UPDATE customers
@@ -256,6 +264,7 @@ interface LotRow {
   remaining_points: string | number;
   earned_at: Date;
   expires_at: Date | null;
+  rule_version?: string | null;
 }
 
 interface DebitRow {
@@ -263,6 +272,8 @@ interface DebitRow {
   points: string | number;
   point_lot_id: string | null;
   created_at: Date;
+  reason?: string | null;
+  source_event_id?: string | null;
 }
 
 /** A lot's evolving state during the ledger replay. */
@@ -274,6 +285,8 @@ interface LotState {
   expiresAt: Date | null;
   /** Ascending creation order (earned_at, then physical row order) — FIFO tie-break. */
   creationOrder: number;
+  /** Lot pool: legacy (rule_version NULL) or V4. Debits only ever consume their own pool. */
+  v4?: boolean;
   /** The remaining reconstructed by replaying the ledger. */
   recomputedRemaining: number;
 }
@@ -328,15 +341,36 @@ export async function reconstructLotRemainders(
       cachedRemaining: parseIntegerColumn(row.remaining_points, "remaining_points"),
       earnedAt: row.earned_at,
       expiresAt: row.expires_at,
+      v4: row.rule_version !== null && row.rule_version !== undefined,
       creationOrder: index,
       recomputedRemaining: originalPoints,
     };
   });
 
   const byId = new Map<string, LotState>(states.map((s) => [s.id, s]));
+  const restoresByDraft = new Map<string, Array<{ lotId: string; points: number }>>();
+  if (debitsResult.rows.some((d) => d.reason === "manual_reward_cancelled")) {
+    const alloc = await executor.query<{ draft_id: string; lot_id: string; points: string | number }>(LOAD_RESERVATION_LOTS_SQL, [customerId]);
+    for (const a of alloc.rows) {
+      const list = restoresByDraft.get(a.draft_id) ?? [];
+      list.push({ lotId: a.lot_id, points: parseIntegerColumn(a.points, "points") });
+      restoresByDraft.set(a.draft_id, list);
+    }
+  }
 
   for (const debit of debitsResult.rows) {
     const signed = parseIntegerColumn(debit.points, "points");
+    // A cancelled reward checkout put its points back on the exact lots it held.
+    if (signed > 0) {
+      if (debit.reason === "manual_reward_cancelled" && debit.source_event_id) {
+        for (const r of restoresByDraft.get(debit.source_event_id) ?? []) {
+          const target = byId.get(r.lotId);
+          if (target) target.recomputedRemaining = Math.min(target.originalPoints, target.recomputedRemaining + r.points);
+        }
+      }
+      continue;
+    }
+    const debitV4 = typeof debit.reason === "string" && debit.reason.startsWith(V4_REASON_PREFIX);
     // Ledger debits are strictly negative (Req 1.5); the amount consumed is the
     // magnitude. Guard defensively against a non-negative row.
     const amount = signed < 0 ? -signed : 0;
@@ -359,6 +393,7 @@ export async function reconstructLotRemainders(
       .filter(
         (s) =>
           s.recomputedRemaining > 0 &&
+          Boolean(s.v4) === debitV4 &&
           (s.expiresAt === null || s.expiresAt.getTime() > debit.created_at.getTime()),
       )
       .map((s) => ({
