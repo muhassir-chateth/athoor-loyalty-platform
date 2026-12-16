@@ -87,6 +87,7 @@ import { shopifyV4Gateway, singleBottleRules } from "./privilege/v4Redemption.js
 import { releaseExpiredRewardCheckouts, rewardCheckoutHoldHours } from "./redemption/rewardCheckout.js";
 const REWARD_CHECKOUT_EXPIRY_JOB = "rewardCheckoutExpiry";
 import { BIRTHDAY_JOB, birthdayRewardEnabled, runBirthdayRewards, shopifyBirthdayGateway } from "./privilege/v4Birthday.js";
+import { markBirthdayRedeemed, shopifyBirthdayRedemptionGateway, type PaidOrderEvidence } from "./privilege/v4BirthdayRedemption.js";
 import { BIRTHDAY_DELIVERY_JOB, birthdayDeliveryEnabled, birthdayDeliveryMaxShippingGbp, releaseBirthdayDelivery, shopifyBirthdayDeliveryGateway } from "./privilege/v4BirthdayDelivery.js";
 import { verifyBirthdayOffer } from "./privilege/v4BirthdayVerify.js";
 import { PgFragranceProfileDataSource } from "./profile/fragranceProfile.js";
@@ -872,6 +873,10 @@ async function main(): Promise<void> {
     deliveryPrivilege: deliveryPrivilegeEnqueuer,
     birthdayDelivery: birthdayDeliveryGw && birthdayDeliveryEnabled()
       ? async (shopifyCustomerId) => { await releaseBirthdayDelivery(birthdayDeliveryGw, new Date(), shopifyCustomerId); }
+      : undefined,
+    // Hides a used birthday code in the account (on with the birthday reward itself).
+    birthdayRedemption: birthdayDeliveryReq && birthdayRewardEnabled()
+      ? (() => { const gw = shopifyBirthdayRedemptionGateway(birthdayDeliveryReq); return (order: PaidOrderEvidence) => markBirthdayRedeemed(gw, order); })()
       : undefined,
     cancelManualReward: verifyManualCancellation
       ? job => handleManualDraftDeleted(job, { repo: ledgerRepo, transactor, query: pool, verifyCancellation: verifyManualCancellation, shopDomain })

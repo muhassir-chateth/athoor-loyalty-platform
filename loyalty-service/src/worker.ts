@@ -36,6 +36,7 @@
  * request path (Req 13.2).
  */
 import { orderMayUseBirthdayDelivery } from "./privilege/v4BirthdayDelivery.js";
+import { birthdayCodeOnPaidOrder, type PaidOrderEvidence } from "./privilege/v4BirthdayRedemption.js";
 import { DRAFT_ORDERS_DELETE } from "./redemption/manualCancellationWebhook.js";
 import type { LedgerRepository, Queryable } from "./ledger/repository.js";
 import { WEBHOOK_PROCESS_QUEUE, type WebhookJob } from "./webhooks/enqueue.js";
@@ -124,6 +125,8 @@ export interface WebhookProcessingDeps {
    * sweep repeats the same idempotent check.
    */
   birthdayDelivery?: (shopifyCustomerId: string) => Promise<void>;
+  /** OPTIONAL: marks the birthday reward redeemed after a paid order used it (v4BirthdayRedemption.ts). */
+  birthdayRedemption?: (order: PaidOrderEvidence) => Promise<unknown>;
   /**
    * OPTIONAL outcome recorder (task 23, Req 12.1/12.3/13.8). Advances
    * `webhook_events.status` to `processed` (stamping `processed_at`) after a
@@ -269,6 +272,16 @@ export async function dispatchWebhookJob(
       if (deps.birthdayDelivery) {
         const member = orderMayUseBirthdayDelivery(job.payload);
         if (member) await deps.birthdayDelivery(member).catch(() => undefined);
+      }
+      if (deps.birthdayRedemption) {
+        // Hides the used birthday code in the account. Best-effort, like the delivery
+        // release above: the earning has committed, so a Shopify hiccup here must not
+        // fail or replay it. The code itself is single-use in Shopify regardless.
+        const order = birthdayCodeOnPaidOrder(job.payload);
+        if (order) {
+          await deps.birthdayRedemption(order).catch((err: unknown) =>
+            console.warn(JSON.stringify({ birthdayRedemption: "failed", orderId: order.orderId, error: String(err).slice(0, 200) })));
+        }
       }
       return;
     }
