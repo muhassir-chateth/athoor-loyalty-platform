@@ -75,6 +75,9 @@ export interface BirthdayRewardState {
   min_eligible_pence: number;
   delivery_included?: boolean;
   delivery_status?: "active" | "used" | "expired";
+  /** Set by v4BirthdayRedemption.ts after a paid order used the code. */
+  redeemed_at?: string;
+  redeemed_order_id?: string;
 }
 
 export interface OrderEvidence { codes: string[]; automaticTitles: string[] }
