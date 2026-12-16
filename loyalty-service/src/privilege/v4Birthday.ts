@@ -32,6 +32,9 @@
  * trigger only when the tag is newly added, so a retry cannot send twice. The email
  * links to the member's account, where the code is shown. Every member also sees the
  * code in their account, whatever their marketing choice.
+ * The portal's "Birthday note" choice (customer_communication_preferences.birthday_messages)
+ * is honoured here: a member who switched it off still gets the reward but is never
+ * tagged, so the email cannot be triggered.
  */
 export const BIRTHDAY_TAG_PREFIX = "athoor-birthday-";
 /** The code for a member's birthday year: BDAY-XXXX-XXXX, stable for (customer, year). */
@@ -119,11 +122,29 @@ export interface BirthdayDeps {
 export async function runBirthdayRewards(deps: BirthdayDeps, limit = 200): Promise<{ issued: number; checked: number; failed: number }> {
   const now = deps.now ? deps.now() : new Date();
   const year = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric" }).format(now));
-  const candidates = await deps.transactor.transaction((tx) => tx.query<{ id: string; shopify_customer_id: string; birth_month: number; birth_day: number }>(
-    `SELECT c.id, c.shopify_customer_id::text, b.birth_month, b.birth_day
-       FROM customer_birthdays b JOIN customers c ON c.id = b.customer_id
-      WHERE NOT EXISTS (SELECT 1 FROM birthday_grants g WHERE g.customer_id = c.id AND g.grant_year = $1)
-      LIMIT $2`, [year, limit]));
+  // Every member is checked, a page at a time in id order. A single unordered LIMIT
+  // could return the same out-of-window members on every run and never reach a
+  // member whose window is open. `birthday_messages` is the portal's "Birthday note"
+  // choice; a missing preference row means the default (on).
+  type Candidate = { id: string; shopify_customer_id: string; birth_month: number; birth_day: number; birthday_messages: boolean };
+  const rows: Candidate[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const page: { rows: Candidate[] } = await deps.transactor.transaction((tx) => tx.query<Candidate>(
+      `SELECT c.id, c.shopify_customer_id::text, b.birth_month, b.birth_day,
+              coalesce(p.birthday_messages, true) AS birthday_messages
+         FROM customer_birthdays b JOIN customers c ON c.id = b.customer_id
+         LEFT JOIN customer_communication_preferences p ON p.customer_id = c.id
+        WHERE NOT EXISTS (SELECT 1 FROM birthday_grants g WHERE g.customer_id = c.id AND g.grant_year = $1)
+          AND ($3::uuid IS NULL OR c.id > $3::uuid)
+        ORDER BY c.id
+        LIMIT $2`, [year, limit, after]));
+    rows.push(...page.rows);
+    const last = page.rows[page.rows.length - 1]?.id ?? null;
+    if (page.rows.length < limit || last === null || last === after) break;
+    after = last;
+  }
+  const candidates = { rows };
   let variants: EligibleVariant[] | null = null;
   let issued = 0;
   let failed = 0;
@@ -153,7 +174,11 @@ export async function runBirthdayRewards(deps: BirthdayDeps, limit = 200): Promi
         await deps.gateway.writeState(c.shopify_customer_id, { code, starts_at: start.toISOString(), expires_at: end.toISOString(), last_valid_date: londonDate(new Date(end.getTime() - 1)), amount_pence: BIRTHDAY_AMOUNT_PENCE, min_eligible_pence: BIRTHDAY_MIN_ELIGIBLE_PENCE, ...delivery });
         // Delivery first: the yearly tag below is what triggers the birthday email.
         if (deps.gateway.delivery) await deps.gateway.delivery.addTag(c.shopify_customer_id);
-        await deps.gateway.tagBirthday(c.shopify_customer_id, `${BIRTHDAY_TAG_PREFIX}${y}`);
+        // The yearly tag is the ONLY trigger for the birthday email. A member who has
+        // switched off the portal's "Birthday note" keeps the reward in their account
+        // but is not tagged, so the email cannot be sent. The year stays claimed, so a
+        // later run never tags them late either.
+        if (c.birthday_messages !== false) await deps.gateway.tagBirthday(c.shopify_customer_id, `${BIRTHDAY_TAG_PREFIX}${y}`);
         return true;
       }); } catch { failed += 1; }
       if (done) issued += 1;
