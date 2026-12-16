@@ -6,7 +6,7 @@
  * report the V4 multiplier. Under the legacy rules nothing changes.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { PgCustomerBalanceSource, withV4Multiplier, type BalanceSummary } from "./balance.js";
+import { PgCustomerBalanceSource, withV4Multiplier, withoutUnspendableLegacyRewards, type BalanceSummary } from "./balance.js";
 
 function fakeDb() {
   const sql: string[] = [];
@@ -49,5 +49,15 @@ describe("GET /v1/balance under V4", () => {
     expect(withV4Multiplier({ ...base, tier: "silver" } as BalanceSummary).tierMultiplier).toBe(1.2);
     expect(withV4Multiplier({ ...base, tier: "gold" } as BalanceSummary).tierMultiplier).toBe(1.4);
     expect(withV4Multiplier({ ...base, tier: "royal_vip" } as BalanceSummary).tierMultiplier).toBe(1.6);
+  });
+  it("V4: a member with no legacy points is not shown the earlier £5/£15/£35/£75 rewards", () => {
+    const legacyCatalogue = [{ id: "reward_15", cost: 250, valueGBP: 15 }];
+    const none = { spendableBalance: 0, availableRewards: legacyCatalogue } as unknown as BalanceSummary;
+    expect(withoutUnspendableLegacyRewards(none).availableRewards).toEqual([]);
+  });
+  it("V4: a member holding legacy points keeps their original rewards (D-2)", () => {
+    const legacyCatalogue = [{ id: "reward_5", cost: 100, valueGBP: 5 }];
+    const holder = { spendableBalance: 120, availableRewards: legacyCatalogue } as unknown as BalanceSummary;
+    expect(withoutUnspendableLegacyRewards(holder)).toBe(holder);
   });
 });

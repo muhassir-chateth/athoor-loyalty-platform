@@ -47,6 +47,8 @@ import {
   type ReferralSignupOutcome,
 } from "../referral/referral.js";
 import type { MetafieldCacheEnqueuer } from "../shopify/metafieldCache.js";
+import { isV4Active } from "../privilege/ruleVersion.js";
+import { V4_REFERRAL_POINTS, V4_REFERRAL_REASON } from "../privilege/v4Earning.js";
 import {
   createRedemptionRateLimiter,
   type RedemptionRateLimiterOptions,
@@ -236,6 +238,31 @@ interface ReferralAdditionsRow {
   purchase_credited: string | null;
   total_credited: string | null;
 }
+/**
+ * V4 referral counts for one referrer (`$1`), scoped exactly like the query above.
+ *   credited_count  friends whose first order earned the referrer the 50 points
+ *   pending_count   V4-recorded friends with no decision yet (first order not yet
+ *                   delivered and kept 30 days). Legacy-recorded rows
+ *                   (`signup_rewarded`) are excluded: they keep their +250 terms.
+ *   credited_points ledger points paid under the V4 referral reason (`$2`)
+ * Manual-review and ineligible decisions are neither pending nor credited.
+ */
+const V4_REFERRAL_SQL = `
+  SELECT (SELECT count(*)::int FROM v4_referral_reviews v
+           WHERE v.referrer_id = $1 AND v.decision = 'credited')                  AS credited_count,
+         (SELECT count(*)::int FROM referrals r
+           WHERE r.referrer_id = $1 AND NOT r.signup_rewarded
+             AND NOT EXISTS (SELECT 1 FROM v4_referral_reviews v
+                              WHERE v.referred_customer_id = r.referred_id))      AS pending_count,
+         (SELECT coalesce(sum(points), 0)::text FROM ledger_entries l
+           WHERE l.customer_id = $1 AND l.entry_type = 'earn_referral'
+             AND l.reason = $2)                                                AS credited_points
+`;
+interface V4ReferralRow {
+  credited_count: number;
+  pending_count: number;
+  credited_points: string | null;
+}
 
 /** `sum()` over BIGINT arrives as a string; cast in SQL, parse explicitly here. */
 function parsePoints(raw: string | null): number {
@@ -375,6 +402,58 @@ export function registerReferralRoutes(
         credited: parsePoints(a?.purchase_credited ?? null),
       },
     };
+
+    // ── THE ATHOOR PRIVILEGE V4.0 (rule 12, D-4) ────────────────────────────
+    // V4 pays nothing when a friend joins and 50 points once the friend's first
+    // qualifying order has been delivered and kept 30 days. A V4 referral is recorded
+    // with `signup_rewarded = false` and decided in `v4_referral_reviews`, so the
+    // legacy counts above would show it as "friend joins · 150 points · awaiting".
+    // Under V4 the stages therefore describe the V4 programme; legacy history (what
+    // was actually credited) and legacy commitments (+250 still owed) are kept.
+    if (isV4Active()) {
+      const v4 = (await db.query<V4ReferralRow>(V4_REFERRAL_SQL, [ctx.customerId, V4_REFERRAL_REASON])).rows[0];
+      const v4Credited = v4?.credited_count ?? 0;
+      const v4Pending = v4?.pending_count ?? 0;
+      const legacySignup = counts[REFERRAL_SIGNUP_REASON]!;
+      const legacyPurchase = counts[REFERRAL_PURCHASE_REASON]!;
+      const v4Stages: ReferralStageView[] = [];
+      if (legacySignup.awarded > 0) {
+        // Historical only: no new joining reward exists under V4.
+        v4Stages.push({
+          key: "friend_signup",
+          qualification: "friend_account_created",
+          currentRewardPoints: 0,
+          creditedPoints: legacySignup.credited,
+          awardedCount: legacySignup.awarded,
+          pendingCount: 0,
+          state: "awarded",
+        });
+      }
+      const awarded = legacyPurchase.awarded + v4Credited;
+      const pending = legacyPurchase.pending + v4Pending;
+      v4Stages.push({
+        key: "friend_first_purchase",
+        qualification: "friend_first_order_delivered_kept_30_days",
+        currentRewardPoints: V4_REFERRAL_POINTS,
+        creditedPoints: legacyPurchase.credited + parsePoints(v4?.credited_points ?? null),
+        awardedCount: awarded,
+        pendingCount: pending,
+        state: deriveStageState(awarded, pending),
+      });
+      return {
+        referralCode: effectiveCode,
+        shareUrl: effectiveCode === null ? null : buildShareUrl(shareDomain, effectiveCode),
+        wasReferred: row.was_referred,
+        referredSignups: row.signup_rewards,
+        referredFirstPurchases: row.purchase_rewards,
+        totals: {
+          successful: row.signup_rewards + v4Credited,
+          pending,
+          creditedPoints: parsePoints(a?.total_credited ?? null),
+        },
+        stages: v4Stages,
+      };
+    }
 
     const stages: ReferralStageView[] = REFERRAL_STAGES.map((stage) => {
       const c = counts[stage.reason] ?? { awarded: 0, pending: 0, credited: 0 };
