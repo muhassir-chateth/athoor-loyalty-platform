@@ -35,6 +35,7 @@
  * work belongs to the discount-code / metafield-cache workers, which run off the
  * request path (Req 13.2).
  */
+import { orderMayUseBirthdayDelivery } from "./privilege/v4BirthdayDelivery.js";
 import { DRAFT_ORDERS_DELETE } from "./redemption/manualCancellationWebhook.js";
 import type { LedgerRepository, Queryable } from "./ledger/repository.js";
 import { WEBHOOK_PROCESS_QUEUE, type WebhookJob } from "./webhooks/enqueue.js";
@@ -116,6 +117,13 @@ export interface WebhookProcessingDeps {
    * `already_earned`) cannot lose the first-purchase signal.
    */
   deliveryPrivilege?: DeliveryPrivilegeEnqueuer;
+  /**
+   * OPTIONAL birthday complimentary delivery release (v4BirthdayDelivery.ts).
+   * Present only when BIRTHDAY_DELIVERY_ENABLED=true. Called after a paid order by
+   * a member who may have used it; best-effort, because the 10-minute release
+   * sweep repeats the same idempotent check.
+   */
+  birthdayDelivery?: (shopifyCustomerId: string) => Promise<void>;
   /**
    * OPTIONAL outcome recorder (task 23, Req 12.1/12.3/13.8). Advances
    * `webhook_events.status` to `processed` (stamping `processed_at`) after a
@@ -257,6 +265,10 @@ export async function dispatchWebhookJob(
         if (ev && ev.codes.some((c) => c.toUpperCase().startsWith(DELIVERY_PRIVILEGE_CODE_PREFIX))) {
           await deps.deliveryPrivilege.enqueue({ type: "order_paid", ...ev }, `dp:paid:${ev.orderId}`);
         }
+      }
+      if (deps.birthdayDelivery) {
+        const member = orderMayUseBirthdayDelivery(job.payload);
+        if (member) await deps.birthdayDelivery(member).catch(() => undefined);
       }
       return;
     }

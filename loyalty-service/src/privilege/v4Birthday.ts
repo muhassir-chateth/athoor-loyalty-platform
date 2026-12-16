@@ -1,9 +1,10 @@
 /**
  * THE ATHOOR PRIVILEGE V4.0 — birthday reward (owner specification v4.0 §8, decision D-9).
  *
- * £6.75 off ONE eligible full-price single bottle (15% of the £45 singles),
- * once a year, valid for 30 days from the member's birthday (Europe/London).
- * No points, no stacking, no bundles.
+ * 15% off (£6.75) ONE eligible full-price single bottle (15% of the £45 singles),
+ * plus complimentary standard UK delivery (v4BirthdayDelivery.ts, when
+ * BIRTHDAY_DELIVERY_ENABLED=true), once a year, valid for 30 days from the
+ * member's birthday (Europe/London). No points, no stacking, no bundles.
  *
  * Single-bottle enforcement without paid apps or Plus: a native Shopify basic
  * code with a FIXED amount applied once per order (appliesOnEachItem=false),
@@ -100,7 +101,13 @@ export interface BirthdayGateway {
   findBirthdayCode(code: string): Promise<string | null>;
   /** Adds the yearly notification tag (idempotent in Shopify). */
   tagBirthday(shopifyCustomerId: string, tag: string): Promise<void>;
-  writeState(shopifyCustomerId: string, state: { code: string; starts_at: string; expires_at: string; last_valid_date: string; amount_pence: number; min_eligible_pence: number }): Promise<void>;
+  writeState(shopifyCustomerId: string, state: { code: string; starts_at: string; expires_at: string; last_valid_date: string; amount_pence: number; min_eligible_pence: number; delivery_included?: boolean; delivery_status?: "active" }): Promise<void>;
+  /**
+   * Complimentary standard UK delivery (v4BirthdayDelivery.ts). Present only when
+   * BIRTHDAY_DELIVERY_ENABLED=true. `ensure` runs before any code is issued, so a
+   * member never receives a birthday code without its delivery.
+   */
+  delivery?: { ensure(): Promise<unknown>; addTag(shopifyCustomerId: string): Promise<void> };
 }
 export interface BirthdayDeps {
   transactor: { transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T> };
@@ -120,6 +127,7 @@ export async function runBirthdayRewards(deps: BirthdayDeps, limit = 200): Promi
   let variants: EligibleVariant[] | null = null;
   let issued = 0;
   let failed = 0;
+  let deliveryReady = false;
   for (const c of candidates.rows) {
     for (const y of [year, year - 1]) {
       const startYmd = windowOpenDateFor({ month: c.birth_month, day: c.birth_day }, y);
@@ -129,6 +137,9 @@ export async function runBirthdayRewards(deps: BirthdayDeps, limit = 200): Promi
       if (now < start || now >= end) continue;
       variants ??= await deps.gateway.eligibleVariants(singleBottleRules.map((r) => r.sku));
       if (variants.length === 0) return { issued, checked: candidates.rows.length, failed };
+      if (deps.gateway.delivery && !deliveryReady) {
+        try { await deps.gateway.delivery.ensure(); deliveryReady = true; } catch { return { issued, checked: candidates.rows.length, failed: failed + 1 }; }
+      }
       // Claim the year inside a transaction; it commits only if Shopify issued the code.
       let done = false;
       try { done = await deps.transactor.transaction(async (tx) => {
@@ -138,7 +149,10 @@ export async function runBirthdayRewards(deps: BirthdayDeps, limit = 200): Promi
         if (!(await deps.gateway.findBirthdayCode(code))) {
           await deps.gateway.createBirthdayCode(buildBirthdayDiscountInput({ code, customerGid: `gid://shopify/Customer/${c.shopify_customer_id}`, variantGids: variants!.map((v) => v.gid), startsAt: start, endsAt: end }));
         }
-        await deps.gateway.writeState(c.shopify_customer_id, { code, starts_at: start.toISOString(), expires_at: end.toISOString(), last_valid_date: londonDate(new Date(end.getTime() - 1)), amount_pence: BIRTHDAY_AMOUNT_PENCE, min_eligible_pence: BIRTHDAY_MIN_ELIGIBLE_PENCE });
+        const delivery = deps.gateway.delivery ? { delivery_included: true, delivery_status: "active" as const } : {};
+        await deps.gateway.writeState(c.shopify_customer_id, { code, starts_at: start.toISOString(), expires_at: end.toISOString(), last_valid_date: londonDate(new Date(end.getTime() - 1)), amount_pence: BIRTHDAY_AMOUNT_PENCE, min_eligible_pence: BIRTHDAY_MIN_ELIGIBLE_PENCE, ...delivery });
+        // Delivery first: the yearly tag below is what triggers the birthday email.
+        if (deps.gateway.delivery) await deps.gateway.delivery.addTag(c.shopify_customer_id);
         await deps.gateway.tagBirthday(c.shopify_customer_id, `${BIRTHDAY_TAG_PREFIX}${y}`);
         return true;
       }); } catch { failed += 1; }
