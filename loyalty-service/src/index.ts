@@ -83,10 +83,12 @@ import { ShopifyGraphqlTransport } from "./shopify/graphqlClient.js";
 import { isV4Active } from "./privilege/ruleVersion.js";
 import { confirmV4DeliveryManually, runV4Maturity } from "./privilege/v4Earning.js";
 import { shopifyDeliveryEvidence, V4_MATURITY_CRON, V4_MATURITY_JOB } from "./privilege/v4Delivery.js";
-import { shopifyV4Gateway } from "./privilege/v4Redemption.js";
+import { shopifyV4Gateway, singleBottleRules } from "./privilege/v4Redemption.js";
 import { releaseExpiredRewardCheckouts, rewardCheckoutHoldHours } from "./redemption/rewardCheckout.js";
 const REWARD_CHECKOUT_EXPIRY_JOB = "rewardCheckoutExpiry";
 import { BIRTHDAY_JOB, birthdayRewardEnabled, runBirthdayRewards, shopifyBirthdayGateway } from "./privilege/v4Birthday.js";
+import { BIRTHDAY_DELIVERY_JOB, birthdayDeliveryEnabled, birthdayDeliveryMaxShippingGbp, releaseBirthdayDelivery, shopifyBirthdayDeliveryGateway } from "./privilege/v4BirthdayDelivery.js";
+import { verifyBirthdayOffer } from "./privilege/v4BirthdayVerify.js";
 import { PgFragranceProfileDataSource } from "./profile/fragranceProfile.js";
 import { PgPortalVisitRecorder, PgProfilePreferenceStore } from "./routes/profile.js";
 import { buildExportReaders } from "./privacy/exportComposition.js";
@@ -859,8 +861,18 @@ async function main(): Promise<void> {
     });
     deliveryPrivilegeEnqueuer = new PgBossDeliveryPrivilegeEnqueuer(boss);
   }
+  // THE ATHOOR PRIVILEGE V4.0 — birthday complimentary standard UK delivery (default OFF).
+  const birthdayDeliveryReq = isV4Active() && adminApiToken
+    ? (() => { const t = new ShopifyGraphqlTransport(shopDomain, adminApiToken); return async (query: string, variables: Record<string, unknown>) => ({ data: await t.request(query, variables) }); })()
+    : undefined;
+  const birthdayDeliveryGw = birthdayDeliveryReq && (birthdayDeliveryEnabled() || /^\d+$/.test(process.env.BIRTHDAY_OFFER_VERIFY_CUSTOMER ?? ""))
+    ? shopifyBirthdayDeliveryGateway(birthdayDeliveryReq, birthdayDeliveryMaxShippingGbp())
+    : undefined;
   await registerWebhookProcessingWorker(boss, {
     deliveryPrivilege: deliveryPrivilegeEnqueuer,
+    birthdayDelivery: birthdayDeliveryGw && birthdayDeliveryEnabled()
+      ? async (shopifyCustomerId) => { await releaseBirthdayDelivery(birthdayDeliveryGw, new Date(), shopifyCustomerId); }
+      : undefined,
     cancelManualReward: verifyManualCancellation
       ? job => handleManualDraftDeleted(job, { repo: ledgerRepo, transactor, query: pool, verifyCancellation: verifyManualCancellation, shopDomain })
       : undefined,
@@ -955,10 +967,26 @@ async function main(): Promise<void> {
     if (birthdayRewardEnabled()) {
       const req = async (query: string, variables: Record<string, unknown>) => ({ data: await transport.request(query, variables) });
       const v4gw = shopifyV4Gateway(req);
+      const withDelivery = birthdayDeliveryEnabled() ? birthdayDeliveryGw : undefined;
       await scheduler.schedule(BIRTHDAY_JOB, "30 6 * * *", async () => {
-        const r = await runBirthdayRewards({ transactor, gateway: shopifyBirthdayGateway(req, (skus) => v4gw.eligibleVariants(skus)) });
+        const r = await runBirthdayRewards({ transactor, gateway: { ...shopifyBirthdayGateway(req, (skus) => v4gw.eligibleVariants(skus)), delivery: withDelivery } });
         app.log.info({ v4Birthday: r }, "V4 birthday rewards run completed");
       });
+      if (withDelivery) {
+        // Ends each member's complimentary delivery after its first use or at the end of the window.
+        await scheduler.schedule(BIRTHDAY_DELIVERY_JOB, "*/10 * * * *", async () => {
+          const r = await releaseBirthdayDelivery(withDelivery);
+          if (r.checked) app.log.info({ v4BirthdayDelivery: r }, "V4 birthday delivery release completed");
+        });
+      }
+      // Owner-requested, calculation-only verification on the test account (no order, no payment).
+      const verifyCustomer = (process.env.BIRTHDAY_OFFER_VERIFY_CUSTOMER ?? "").trim();
+      if (/^\d+$/.test(verifyCustomer) && birthdayDeliveryGw) {
+        void (async () => {
+          const variants = await v4gw.eligibleVariants(singleBottleRules.map((r) => r.sku));
+          await verifyBirthdayOffer({ request: req, delivery: birthdayDeliveryGw, eligibleVariantGids: variants.map((v) => v.gid), shopifyCustomerId: verifyCustomer, maxShippingGbp: birthdayDeliveryMaxShippingGbp(), log: (line) => app.log.info(line, "Birthday offer verification") });
+        })().catch((e) => app.log.error({ birthdayOfferVerification: true, error: String(e) }, "Birthday offer verification failed"));
+      }
     }
   }
   // Abandoned reward checkouts: release unpaid holds after REWARD_CHECKOUT_HOLD_HOURS
