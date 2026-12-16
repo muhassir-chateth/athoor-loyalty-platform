@@ -78,7 +78,7 @@ export async function verifyBirthdayOffer(deps: {
   };
   const tempCodes: string[] = [];
   let tagged = false;
-  const variant = deps.eligibleVariantGids[0];
+  let variant = deps.eligibleVariantGids[0];
   const suffix = randomBytes(3).toString("hex").toUpperCase();
   const bday = `BDAY-QA-${suffix}`, legacy = `QA-LEGACY-${suffix}`, v4reward = `QA-V4RW-${suffix}`;
   const now = new Date();
@@ -97,11 +97,19 @@ export async function verifyBirthdayOffer(deps: {
   const summary = (c: Calc) => ({
     bottle: amt(c.totalLineItemsPriceSet), subtotalAfterDiscounts: amt(c.subtotalPriceSet), delivery: amt(c.totalShippingPriceSet),
     deliveryRate: c.shippingLine ? `${c.shippingLine.title} ${amt(c.shippingLine.originalPriceSet)}` : null, total: amt(c.totalPriceSet),
+    deliveryPaid: (Number(c.totalPriceSet.shopMoney.amount) - Number(c.subtotalPriceSet.shopMoney.amount)).toFixed(2),
     codes: c.discountCodes, discounts: c.platformDiscounts.map((p) => `${p.discountClass}:${p.summary}:${Number(p.totalAmount.amount).toFixed(2)}`),
     warnings: c.warnings.map((w) => w.message),
   });
   try {
     if (!variant) throw new Error("no eligible single-bottle variant");
+    step = "choose a £45 eligible bottle";
+    const pv = await raw(`query($ids: [ID!]!) { nodes(ids: $ids) { ... on ProductVariant { id sku price } } }`, { ids: deps.eligibleVariantGids });
+    const priced = ((pv.nodes ?? []) as Array<{ id: string; sku: string; price: string } | null>).filter(Boolean) as Array<{ id: string; sku: string; price: string }>;
+    const at45 = priced.find((v) => Number(v.price).toFixed(2) === "45.00");
+    if (!at45) throw new Error("no eligible bottle priced £45.00: " + priced.map((v) => `${v.sku} ${v.price}`).join(", "));
+    variant = at45.id;
+    out.bottle = `${at45.sku} £${Number(at45.price).toFixed(2)}`;
     step = "ensure delivery segment and automatic discount";
     out.standing = await delivery.ensure();
     step = "create temporary codes";
@@ -126,7 +134,7 @@ export async function verifyBirthdayOffer(deps: {
     let a: Calc | null = null;
     for (let i = 0; i < 16; i++) { // the segment can take a few minutes to include a new tag
       a = await calc({ discountCodes: [bday], ...ship });
-      if (amt(a.totalShippingPriceSet) === "0.00") break;
+      if (amt(a.totalPriceSet) === amt(a.subtotalPriceSet)) break;
       await sleep(30_000);
     }
     out.A_birthday_offer = summary(a!);
@@ -144,12 +152,12 @@ export async function verifyBirthdayOffer(deps: {
     let d: Calc | null = null;
     for (let i = 0; i < 16; i++) {
       d = await calc({ discountCodes: [bday], ...ship });
-      if (amt(d.totalShippingPriceSet) !== "0.00") break;
+      if (amt(d.totalPriceSet) !== amt(d.subtotalPriceSet)) break;
       await sleep(30_000);
     }
     out.D_after_release = summary(d!);
     const g = (k: string) => out[k] as ReturnType<typeof summary>;
-    const hasDelivery = (s: ReturnType<typeof summary>) => s.delivery === "0.00";
+    const hasDelivery = (s: ReturnType<typeof summary>) => s.deliveryPaid === "0.00";
     out.checks = {
       A_total_38_25: g("A_birthday_offer").total === "38.25",
       A_delivery_free: hasDelivery(g("A_birthday_offer")),
@@ -157,7 +165,7 @@ export async function verifyBirthdayOffer(deps: {
       C_no_stack_WELCOME675: g("C_birthday_plus_WELCOME675").codes.length === 1 && Number(g("C_birthday_plus_WELCOME675").total) >= 38.25,
       C2_no_stack_ATHOOR15: g("C2_birthday_plus_ATHOOR15").codes.length === 1 && Number(g("C2_birthday_plus_ATHOOR15").total) >= 38.25,
       H_no_stack_v4_reward: g("H_birthday_plus_v4_reward").codes.length === 1 && Number(g("H_birthday_plus_v4_reward").total) >= 38.25,
-      D_released_charges_delivery: g("D_after_release").delivery === deps.maxShippingGbp,
+      D_released_charges_delivery: g("D_after_release").deliveryPaid === deps.maxShippingGbp,
     };
     out.loopholes = {
       E_delivery_without_birthday_code: hasDelivery(g("E_tagged_no_code")),
