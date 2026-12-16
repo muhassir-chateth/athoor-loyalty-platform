@@ -25,6 +25,9 @@ describe("birthday delivery offer shape", () => {
     expect(d.combinesWith).toEqual({ productDiscounts: true, orderDiscounts: false, shippingDiscounts: false });
     expect(d.context).toEqual({ customerSegments: { add: ["gid://shopify/Segment/1"] } });
     expect(d.title).toBe(BIRTHDAY_DELIVERY_TITLE);
+    // Production has no subscriptions; Shopify rejects these fields there.
+    expect(d).not.toHaveProperty("appliesOnSubscription");
+    expect(d).not.toHaveProperty("appliesOnOneTimePurchase");
   });
   it("never uses a tag that would trigger the birthday email Flow", () => {
     expect(BIRTHDAY_DELIVERY_TAG.startsWith(BIRTHDAY_TAG_PREFIX)).toBe(false);

@@ -59,8 +59,9 @@ export function buildBirthdayDeliveryDiscountInput(i: { segmentId: string; maxSh
     maximumShippingPrice: i.maxShippingGbp,
     minimumRequirement: { subtotal: { greaterThanOrEqualToSubtotal: (BIRTHDAY_DELIVERY_MIN_PENCE / 100).toFixed(2) } },
     combinesWith: { productDiscounts: true, orderDiscounts: false, shippingDiscounts: false },
-    appliesOnOneTimePurchase: true,
-    appliesOnSubscription: false,
+    // No appliesOnOneTimePurchase / appliesOnSubscription: Shopify rejects both on a
+    // shop without subscriptions (production, verified 2026-12-16); the store sells
+    // no subscriptions, so every order is a one-time purchase.
   };
 }
 
