@@ -984,7 +984,7 @@ async function main(): Promise<void> {
       if (/^\d+$/.test(verifyCustomer) && birthdayDeliveryGw) {
         void (async () => {
           const variants = await v4gw.eligibleVariants(singleBottleRules.map((r) => r.sku));
-          await verifyBirthdayOffer({ request: req, delivery: birthdayDeliveryGw, eligibleVariantGids: variants.map((v) => v.gid), shopifyCustomerId: verifyCustomer, maxShippingGbp: birthdayDeliveryMaxShippingGbp(), log: (line) => app.log.info(line, "Birthday offer verification") });
+          await verifyBirthdayOffer({ request: req, delivery: birthdayDeliveryGw, eligibleVariantGids: variants.map((v) => v.gid), shopifyCustomerId: verifyCustomer, maxShippingGbp: birthdayDeliveryMaxShippingGbp(), cleanupAll: process.env.BIRTHDAY_OFFER_VERIFY_CLEANUP === "all", log: (line) => app.log.info(line, "Birthday offer verification") });
         })().catch((e) => app.log.error({ birthdayOfferVerification: true, error: String(e) }, "Birthday offer verification failed"));
       }
     }

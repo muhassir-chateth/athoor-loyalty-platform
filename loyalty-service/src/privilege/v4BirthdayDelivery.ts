@@ -95,7 +95,8 @@ export function deliveryDecision(state: BirthdayRewardState | null, orders: read
 
 type Requester = (query: string, variables: Record<string, unknown>) => Promise<{ data?: unknown; errors?: unknown }>;
 type Obj = Record<string, unknown>;
-const userErrors = (p: unknown): string[] => ((p as { userErrors?: Array<{ message: string }> } | null)?.userErrors ?? []).map((e) => e.message);
+const userErrors = (p: unknown): string[] => ((p as { userErrors?: Array<{ message: string; field?: string[] | null; code?: string | null }> } | null)?.userErrors ?? [])
+  .map((e) => [e.message, e.field?.length ? `field ${e.field.join(".")}` : "", e.code ? `code ${e.code}` : ""].filter(Boolean).join(" · "));
 
 export interface BirthdayDeliveryGateway {
   /** Creates the segment and the automatic discount once; adopts them afterwards. */
@@ -125,7 +126,7 @@ export function shopifyBirthdayDeliveryGateway(request: Requester, maxShippingGb
       let segmentId = seg?.id ?? null;
       if (seg && seg.query.trim() !== BIRTHDAY_DELIVERY_SEGMENT_QUERY) throw new Error(`segment "${BIRTHDAY_DELIVERY_SEGMENT_NAME}" exists with an unexpected query`);
       if (!segmentId) {
-        const c = await must(`mutation($n: String!, $q: String!) { segmentCreate(name: $n, query: $q) { segment { id } userErrors { message } } }`,
+        const c = await must(`mutation($n: String!, $q: String!) { segmentCreate(name: $n, query: $q) { segment { id } userErrors { field message } } }`,
           { n: BIRTHDAY_DELIVERY_SEGMENT_NAME, q: BIRTHDAY_DELIVERY_SEGMENT_QUERY });
         const p = c.segmentCreate as { segment?: { id: string } | null };
         if (!p?.segment?.id) throw new Error("segmentCreate: " + userErrors(p).join("; "));
@@ -136,10 +137,10 @@ export function shopifyBirthdayDeliveryGateway(request: Requester, maxShippingGb
         .find((n) => n.automaticDiscount.__typename === "DiscountAutomaticFreeShipping" && n.automaticDiscount.title === BIRTHDAY_DELIVERY_TITLE);
       let discountId = node?.id ?? null;
       if (!discountId) {
-        const c = await must(`mutation($d: DiscountAutomaticFreeShippingInput!) { discountAutomaticFreeShippingCreate(freeShippingAutomaticDiscount: $d) { automaticDiscountNode { id } userErrors { message } } }`,
+        const c = await must(`mutation($d: DiscountAutomaticFreeShippingInput!) { discountAutomaticFreeShippingCreate(freeShippingAutomaticDiscount: $d) { automaticDiscountNode { id } userErrors { field message code } } }`,
           { d: buildBirthdayDeliveryDiscountInput({ segmentId, maxShippingGbp, startsAt: new Date() }) });
         const p = c.discountAutomaticFreeShippingCreate as { automaticDiscountNode?: { id: string } | null };
-        if (!p?.automaticDiscountNode?.id) throw new Error("discountAutomaticFreeShippingCreate: " + userErrors(p).join("; "));
+        if (!p?.automaticDiscountNode?.id) throw new Error("discountAutomaticFreeShippingCreate: " + (userErrors(p).join("; ") || JSON.stringify(c).slice(0, 400)));
         discountId = p.automaticDiscountNode.id;
       }
       ensured = { segmentId, discountId };
