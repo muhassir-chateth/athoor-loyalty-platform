@@ -478,8 +478,20 @@ export function registerBalanceRoute(app: FastifyInstance, opts: BalanceRouteOpt
     }
 
     const summary = buildBalanceSummary(snapshot, tierRules, benefits);
-    return isV4Active() ? withV4Multiplier(summary) : summary;
+    return isV4Active() ? withoutUnspendableLegacyRewards(withV4Multiplier(summary)) : summary;
   });
+}
+
+/**
+ * Under V4 this endpoint lists the EARLIER programme's rewards (100/250/500/1000
+ * points for £5/£15/£35/£75), which are redeemable from legacy points only (D-2).
+ * A member with no legacy points to spend, which includes every member who joined
+ * under V4, would otherwise be shown £15/£35/£75 rewards that V4 does not offer.
+ * Their list is therefore empty; V4 rewards are served by GET /v1/privilege.
+ * Members holding legacy points keep their full original catalogue. Exported for tests.
+ */
+export function withoutUnspendableLegacyRewards(summary: BalanceSummary): BalanceSummary {
+  return summary.spendableBalance > 0 ? summary : { ...summary, availableRewards: [] };
 }
 
 /**
