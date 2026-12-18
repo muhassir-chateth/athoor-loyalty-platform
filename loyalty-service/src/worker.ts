@@ -237,7 +237,14 @@ export async function dispatchWebhookJob(
       // all keep exactly one definition. What is added is the Layer 2 ledger
       // veto (migrated state ⇒ never a signup).
       const outcome = await handleCustomersCreateEnrollment(job, deps);
-      if (outcome && outcome.signupAward === "awarded") {
+      // A fresh signup bonus changes the balance, so the display cache is refreshed.
+      // Under V4 there is NO signup bonus ("skipped_v4_no_signup_points"), but the
+      // refresh is still needed: the storefront decides between the V4 and the
+      // earlier-programme account views from the cached `loyalty.rule_version`
+      // metafield. Without a first write, a brand-new V4 member would be shown the
+      // earlier programme's "+50 for creating an account" view until the next
+      // reconciliation. This writes display metafields only; the ledger is untouched.
+      if (outcome && (outcome.signupAward === "awarded" || outcome.signupAward === "skipped_v4_no_signup_points")) {
         await enqueueCacheRefresh(deps, outcome.customerId);
       }
       return;
