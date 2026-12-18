@@ -186,6 +186,34 @@ describe("dispatchWebhookJob: enqueues a metafield-cache refresh on a balance ch
   });
 });
 
+describe("dispatchWebhookJob: a new V4 member gets their first display-cache write", () => {
+  it("enqueues one refresh for a new customer under V4 even though no signup points are awarded", async () => {
+    process.env.PRIVILEGE_RULE_VERSION = "GB-privilege-4.0";
+    try {
+      const db = new FakeDb();
+      const enqueuer = new RecordingEnqueuer();
+      await dispatchWebhookJob(signupJob(), { repo: new LedgerRepository(db), transactor: db, metafieldEnqueuer: enqueuer });
+      expect(db.ledger).toHaveLength(0); // no signup points, no lot
+      expect(db.lots).toHaveLength(0);
+      expect(enqueuer.jobs).toEqual([{ customerId: db.customersByShopifyId.get(1001) }]);
+    } finally {
+      delete process.env.PRIVILEGE_RULE_VERSION;
+    }
+  });
+  it("a replayed V4 signup enqueues again harmlessly: it is a display write, never a balance change", async () => {
+    process.env.PRIVILEGE_RULE_VERSION = "GB-privilege-4.0";
+    try {
+      const db = new FakeDb();
+      const enqueuer = new RecordingEnqueuer();
+      const deps = { repo: new LedgerRepository(db), transactor: db, metafieldEnqueuer: enqueuer };
+      await dispatchWebhookJob(signupJob(), deps);
+      await dispatchWebhookJob(signupJob(), deps);
+      expect(db.ledger).toHaveLength(0);
+    } finally {
+      delete process.env.PRIVILEGE_RULE_VERSION;
+    }
+  });
+});
 describe("dispatchWebhookJob: the migration veto reaches the webhook path", () => {
   /**
    * The reason `customers/create` is dispatched through the shared enrollment
