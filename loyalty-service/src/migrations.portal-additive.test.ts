@@ -610,6 +610,16 @@ const CONSOLE_MIGRATIONS: readonly string[] = [
   "1789300000000_test-data-registry.ts",
 ];
 
+/**
+ * DEFAULT-PRIVILEGE HARDENING CLASS. Catalog-only migrations that change ALTER DEFAULT PRIVILEGES for the migration role
+ * and nothing else. Declared by filename, never inferred from content. Narrowest rules of any class (asserted below):
+ * every up statement is `ALTER DEFAULT PRIVILEGES ... REVOKE ...`; no statement creates, alters, drops or writes any
+ * table, row or existing grant; no statement grants anything to anon or authenticated in either direction; `down` may
+ * only restore PostgreSQL's built-in EXECUTE-to-PUBLIC default for functions.
+ */
+const DEFAULT_PRIVILEGE_MIGRATIONS: readonly string[] = [
+  "1789400000000_function-default-privileges.ts",
+];
 let portalFilenames: string[];
 /** The table-creating family — every portal migration except the widening class. */
 let tableFamilyFilenames: string[];
@@ -640,7 +650,8 @@ beforeAll(async () => {
       !CONSTRAINT_WIDENING_MIGRATIONS.includes(f) &&
       !LEDGER_RESERVATION_MIGRATIONS.includes(f) &&
       !PRIVILEGE_V4_MIGRATIONS.includes(f) &&
-      !CONSOLE_MIGRATIONS.includes(f),
+      !CONSOLE_MIGRATIONS.includes(f) &&
+      !DEFAULT_PRIVILEGE_MIGRATIONS.includes(f),
   );
 
   // The universe of table names that existed before the portal series. Read as
@@ -786,7 +797,7 @@ describe("discovery — the portal migration surface, found rather than assumed"
     // what stops a migration being excluded from the table family and then never
     // asserted by anything — the failure mode a per-assertion filter would have
     // allowed.
-    expect(loaded.length + widening.length + reservation.length + privilegeV4.length + CONSOLE_MIGRATIONS.length).toBe(portalFilenames.length);
+    expect(loaded.length + widening.length + reservation.length + privilegeV4.length + CONSOLE_MIGRATIONS.length + DEFAULT_PRIVILEGE_MIGRATIONS.length).toBe(portalFilenames.length);
     for (const migration of [...loaded, ...widening, ...reservation, ...privilegeV4]) {
       expect(migration.hasShorthands, `${migration.filename} should export shorthands`).toBe(true);
     }
@@ -798,13 +809,14 @@ describe("discovery — the portal migration surface, found rather than assumed"
     const inReservation = new Set(LEDGER_RESERVATION_MIGRATIONS);
     const inPrivilegeV4 = new Set(PRIVILEGE_V4_MIGRATIONS);
     const inConsole = new Set(CONSOLE_MIGRATIONS);
+    const inDefaultPrivilege = new Set(DEFAULT_PRIVILEGE_MIGRATIONS);
     for (const filename of portalFilenames) {
-      const memberships = [inFamily.has(filename), inWidening.has(filename), inReservation.has(filename), inPrivilegeV4.has(filename), inConsole.has(filename)].filter(Boolean).length;
+      const memberships = [inFamily.has(filename), inWidening.has(filename), inReservation.has(filename), inPrivilegeV4.has(filename), inConsole.has(filename), inDefaultPrivilege.has(filename)].filter(Boolean).length;
       expect(memberships, `${filename} belongs to ${memberships} classes, expected exactly 1`).toBe(1);
     }
     // And no declared widening migration is absent from disk — a stale name here
     // would silently shrink the table family's coverage.
-    for (const declared of [...CONSTRAINT_WIDENING_MIGRATIONS, ...LEDGER_RESERVATION_MIGRATIONS, ...PRIVILEGE_V4_MIGRATIONS, ...CONSOLE_MIGRATIONS]) {
+    for (const declared of [...CONSTRAINT_WIDENING_MIGRATIONS, ...LEDGER_RESERVATION_MIGRATIONS, ...PRIVILEGE_V4_MIGRATIONS, ...CONSOLE_MIGRATIONS, ...DEFAULT_PRIVILEGE_MIGRATIONS]) {
       expect(portalFilenames, `${declared} is declared but not on disk`).toContain(declared);
     }
   });
@@ -1525,5 +1537,55 @@ describe("management console migration — staff allow-list, locked down", () =>
   });
   it("down drops only staff_members", () => {
     expect(src().split("export function down")[1]).toMatch(/^\(pgm: MigrationBuilder\): void \{\s*pgm\.sql\(`DROP TABLE staff_members;`\);/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Default-privilege hardening class — catalog defaults only
+// ---------------------------------------------------------------------------
+describe("default-privilege hardening migrations — ALTER DEFAULT PRIVILEGES only", () => {
+  const recorded = async (filename: string) => {
+    const mod = (await import(/* @vite-ignore */ pathToFileURL(join(migrationsDir, filename)).href)) as {
+      up: (pgm: unknown) => Promise<void>; down: (pgm: unknown) => Promise<void>; shorthands?: unknown;
+    };
+    const upRec = makeRecordingBuilder(); await mod.up(upRec.builder);
+    const downRec = makeRecordingBuilder(); await mod.down(downRec.builder);
+    return { up: executableStatements(upRec.calls), down: executableStatements(downRec.calls), other: [...upRec.otherMembersUsed, ...downRec.otherMembersUsed], hasShorthands: "shorthands" in mod };
+  };
+  it("each declared file exports shorthands and uses only pgm.sql", async () => {
+    for (const f of DEFAULT_PRIVILEGE_MIGRATIONS) {
+      const m = await recorded(f);
+      expect(m.hasShorthands, f).toBe(true);
+      expect(m.other, f).toEqual([]);
+      expect(m.up.length, f).toBeGreaterThan(0);
+    }
+  });
+  it("every up statement is ALTER DEFAULT PRIVILEGES ... REVOKE", async () => {
+    for (const f of DEFAULT_PRIVILEGE_MIGRATIONS) {
+      for (const s of (await recorded(f)).up) expect(s, f).toMatch(/^ALTER\s+DEFAULT\s+PRIVILEGES\s+(IN\s+SCHEMA\s+public\s+)?REVOKE\s+/i);
+    }
+  });
+  it("no statement touches a table, a row, RLS or an existing object's grants", async () => {
+    for (const f of DEFAULT_PRIVILEGE_MIGRATIONS) {
+      const m = await recorded(f);
+      for (const s of [...m.up, ...m.down]) {
+        expect(s, f).toMatch(/^ALTER\s+DEFAULT\s+PRIVILEGES\b/i);
+        expect(s, f).not.toMatch(/\b(CREATE|DROP|TRUNCATE|INSERT|UPDATE|DELETE|ROW\s+LEVEL\s+SECURITY|POLICY)\b/i);
+        expect(s, f).not.toMatch(/\bON\s+ALL\b/i);
+        expect(s, f).not.toMatch(/\bFOR\s+ROLE\b/i);
+      }
+    }
+  });
+  it("never grants anything to anon or authenticated, in either direction", async () => {
+    for (const f of DEFAULT_PRIVILEGE_MIGRATIONS) {
+      const m = await recorded(f);
+      for (const s of [...m.up, ...m.down]) expect(s, f).not.toMatch(/\bGRANT\b[\s\S]*\b(anon|authenticated)\b/i);
+    }
+  });
+  it("down only restores the built-in EXECUTE-to-PUBLIC default for functions", async () => {
+    for (const f of DEFAULT_PRIVILEGE_MIGRATIONS) {
+      const m = await recorded(f);
+      expect(m.down, f).toEqual(["ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO PUBLIC"]);
+    }
   });
 });
