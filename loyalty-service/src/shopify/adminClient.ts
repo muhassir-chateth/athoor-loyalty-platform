@@ -258,8 +258,12 @@ export class ShopifyGraphqlMetafieldClient implements CustomerMetafieldClient {
    */
   async customerExists(customerGid: string): Promise<boolean | null> {
     try {
-      const data = await this.transport.request<{ customer: { id: string } | null }>(CUSTOMER_EXISTS, { id: customerGid });
-      return data.customer !== null && data.customer !== undefined;
+      const data = await this.transport.request<{ customer?: { id?: string } | null }>(CUSTOMER_EXISTS, { id: customerGid });
+      // Only an explicit `customer: null` (no errors) means "Shopify has no such
+      // customer". Any other shape is unknown, never a deletion.
+      if (data.customer === null) return false;
+      if (data.customer && typeof data.customer.id === "string") return true;
+      return null;
     } catch {
       return null;
     }

@@ -215,6 +215,20 @@ describe("ShopifyGraphqlMetafieldClient.customerExists (read-only)", () => {
     expect(await new ShopifyGraphqlMetafieldClient(SHOP, "t", json({ data: { customer: { id: GID } } })).customerExists(GID)).toBe(true);
   });
 
+  it.each([
+    ["access denied (missing read_customers)", { errors: [{ message: "Access denied for customer field." }], data: { customer: null } }],
+    ["any other top-level GraphQL error", { errors: [{ message: "Internal error" }], data: null }],
+    ["an unexpected shape (no customer key)", { data: {} }],
+    ["a customer object without an id", { data: { customer: {} } }],
+  ])("null (unknown, never 'deleted') on %s", async (_l, body) => {
+    expect(await new ShopifyGraphqlMetafieldClient(SHOP, "t", json(body)).customerExists(GID)).toBeNull();
+  });
+
+  it.each([401, 403, 500, 502])("null (unknown) on HTTP %s", async (status) => {
+    const f: FetchLike = async () => ({ ok: false, status, headers: { get: () => null }, text: async () => "{}" });
+    expect(await new ShopifyGraphqlMetafieldClient(SHOP, "t", f).customerExists(GID)).toBeNull();
+  });
+
   it("null (unknown) when the lookup fails", async () => {
     const down: FetchLike = async () => {
       throw new Error("ECONNRESET");
@@ -222,6 +236,64 @@ describe("ShopifyGraphqlMetafieldClient.customerExists (read-only)", () => {
     expect(await new ShopifyGraphqlMetafieldClient(SHOP, "t", down).customerExists(GID)).toBeNull();
     const err503: FetchLike = async () => ({ ok: false, status: 503, headers: { get: () => null }, text: async () => "" });
     expect(await new ShopifyGraphqlMetafieldClient(SHOP, "t", err503).customerExists(GID)).toBeNull();
+  });
+});
+
+describe("end to end through the real client: only a deleted customer is classified missing", () => {
+  const SHOP = "example.myshopify.com";
+  /** Scripted Shopify: answers metafieldsSet and the customer lookup separately. */
+  function shopify(opts: { write: unknown; writeStatus?: number; lookup?: unknown; lookupStatus?: number }) {
+    const calls: string[] = [];
+    const fetch: FetchLike = async (_u, init) => {
+      const q = (JSON.parse(String(init.body)) as { query: string }).query;
+      const isWrite = /metafieldsSet/.test(q);
+      calls.push(isWrite ? "write" : "lookup");
+      const status = (isWrite ? opts.writeStatus : opts.lookupStatus) ?? 200;
+      const body = isWrite ? opts.write : opts.lookup;
+      return { ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(body) };
+    };
+    return { fetch, calls };
+  }
+  const run = async (s: ReturnType<typeof shopify>) => {
+    const recorder = new CountingMetafieldFailureRecorder(() => 1_000, () => {});
+    const writer = new MetafieldCacheWriter(new ShopifyGraphqlMetafieldClient(SHOP, "t", s.fetch), { sleep: async () => {}, recorder });
+    const outcome = await writer.write(GID, SNAPSHOT);
+    return { outcome, health: recorder.snapshot() };
+  };
+  const ownerError = { data: { metafieldsSet: { metafields: null, userErrors: [{ field: ["metafields", "0", "ownerId"], message: "Owner does not exist." }] } } };
+
+  it("deleted customer: one write, one lookup, counted as ownerMissing, zero failures", async () => {
+    const s = shopify({ write: ownerError, lookup: { data: { customer: null } } });
+    const { outcome, health } = await run(s);
+    expect(outcome.status).toBe("skipped_owner_missing");
+    expect(s.calls).toEqual(["write", "lookup"]);
+    expect(health).toMatchObject({ failuresSinceBoot: 0, ownerMissingSinceBoot: 1 });
+  });
+
+  it.each([
+    ["permission (write_customers missing)", { write: { errors: [{ message: "Access denied for metafieldsSet field. Required access: `write_customers` access scope." }] } }, "access_denied"],
+    ["authentication (HTTP 401)", { write: {}, writeStatus: 401 }, "unauthorized"],
+    ["Shopify outage (HTTP 503)", { write: {}, writeStatus: 503 }, "throttled_or_unavailable"],
+  ])("%s stays a visible failure with full retries and no lookup", async (_l, script, cls) => {
+    const s = shopify(script as never);
+    const { outcome, health } = await run(s);
+    expect(outcome.status).toBe("preserved_last_known_good");
+    expect(s.calls.filter((c) => c === "lookup")).toHaveLength(0);
+    expect(s.calls).toHaveLength(5);
+    expect(health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0, lastFailureClass: cls });
+  });
+
+  it("userError for a customer who still exists stays a visible user_error failure", async () => {
+    const s = shopify({ write: ownerError, lookup: { data: { customer: { id: GID } } } });
+    const { outcome, health } = await run(s);
+    expect(outcome.status).toBe("preserved_last_known_good");
+    expect(health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0, lastFailureClass: "user_error" });
+  });
+
+  it("userError while the lookup is denied stays a visible failure (never guessed as deleted)", async () => {
+    const s = shopify({ write: ownerError, lookup: { errors: [{ message: "Access denied for customer field." }] } });
+    const { health } = await run(s);
+    expect(health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0 });
   });
 });
 
