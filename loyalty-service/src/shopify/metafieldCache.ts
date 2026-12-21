@@ -51,6 +51,7 @@ import { computeBalance, computeSpendableBalance } from "../ledger/balance.js";
 import type { Queryable } from "../ledger/repository.js";
 import { buildTierSummary, normalizeTier, type Tier } from "../tier/tier.js";
 import { backoffDelayMs, type BackoffParams, type Sleeper } from "./adminGateway.js";
+import { ShopifyAdminRequestError } from "./graphqlClient.js";
 
 /** The Shopify metafield namespace all loyalty display-cache fields live under. */
 export const LOYALTY_METAFIELD_NAMESPACE = "loyalty" as const;
@@ -143,6 +144,13 @@ export interface MetafieldWriteInput {
  */
 export interface CustomerMetafieldClient {
   writeCustomerMetafields(input: MetafieldWriteInput): Promise<void>;
+  /**
+   * OPTIONAL read-only existence check, consulted only after a write was
+   * rejected with a permanent userError. `true` = the customer exists, `false`
+   * = Shopify has no such customer (deleted in Shopify), `null` = unknown (the
+   * lookup itself failed). Clients without it keep the original behaviour.
+   */
+  customerExists?(customerGid: string): Promise<boolean | null>;
 }
 
 /** A recorded metafield-write failure, for reconciliation (Req 15.6). */
@@ -167,6 +175,13 @@ export interface MetafieldWriteFailure {
  */
 export interface MetafieldFailureRecorder {
   recordFailure(failure: MetafieldWriteFailure): Promise<void>;
+  /**
+   * OPTIONAL: a write skipped because the Shopify customer no longer exists.
+   * This is an expected data state (the loyalty row outlives a customer deleted
+   * in Shopify), NOT a cache failure, so it is counted apart from failures.
+   * MUST NOT throw.
+   */
+  recordOwnerMissing?(customerGid: string): Promise<void>;
 }
 
 /**
@@ -185,6 +200,7 @@ export class InMemoryFailureRecorder implements MetafieldFailureRecorder {
 /** The outcome of a single {@link MetafieldCacheWriter.write}. */
 export type MetafieldWriteOutcome =
   | { status: "written"; attempts: number; snapshot: CacheSnapshot }
+  | { status: "skipped_owner_missing"; attempts: number }
   | {
       status: "preserved_last_known_good";
       attempts: number;
@@ -321,7 +337,7 @@ export class MetafieldCacheWriter {
     const maxAttempts = options.maxAttempts ?? this.backoff.maxAttempts;
     const input: MetafieldWriteInput = { customerGid, metafields: snapshotToMetafields(snapshot) };
     let lastError: unknown;
-
+    let attemptsMade = maxAttempts;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         await this.client.writeCustomerMetafields(input);
@@ -330,10 +346,39 @@ export class MetafieldCacheWriter {
         return { status: "written", attempts: attempt, snapshot };
       } catch (err) {
         lastError = err;
+        if (isPermanentWriteRejection(err)) {
+          // A userError is Shopify's deterministic verdict on THIS payload and
+          // owner; repeating the identical request returns the identical
+          // rejection. Retrying only spent ~15 s of backoff per customer (the
+          // 16.3 s gaps in the daily reconciliation pass). Stop now.
+          attemptsMade = attempt;
+          break;
+        }
         if (attempt < maxAttempts) {
           // Wait out the backoff before the next attempt (Req 13.5).
           await this.sleep(backoffDelayMs(attempt, this.backoff));
         }
+      }
+    }
+
+    // A permanent rejection may simply mean the customer was deleted in
+    // Shopify while the loyalty row (and its ledger) correctly remains. Ask
+    // Shopify, read-only, once. Only a definite "does not exist" is treated as
+    // a skip; an unknown answer falls through to the normal failure path.
+    if (isPermanentWriteRejection(lastError) && this.client.customerExists) {
+      let exists: boolean | null = null;
+      try {
+        exists = await this.client.customerExists(customerGid);
+      } catch {
+        exists = null;
+      }
+      if (exists === false) {
+        try {
+          await this.recorder.recordOwnerMissing?.(customerGid);
+        } catch {
+          // Recording must never make the write fatal.
+        }
+        return { status: "skipped_owner_missing", attempts: attemptsMade };
       }
     }
 
@@ -344,16 +389,26 @@ export class MetafieldCacheWriter {
       customerGid,
       attempted: snapshot,
       lastKnownGood: preserved,
-      attempts: maxAttempts,
+      attempts: attemptsMade,
       error: lastError,
     });
     return {
       status: "preserved_last_known_good",
-      attempts: maxAttempts,
+      attempts: attemptsMade,
       lastKnownGood: preserved,
       error: lastError,
     };
   }
+}
+
+/**
+ * True for a Shopify `userErrors` rejection (validation / owner errors), which
+ * is deterministic for a given payload. Throttling is NOT permanent: it is
+ * raised as a separate throttle error by `assertNoUserErrors`, and HTTP/network
+ * failures carry no userErrors, so both keep the full backoff budget.
+ */
+export function isPermanentWriteRejection(error: unknown): boolean {
+  return error instanceof ShopifyAdminRequestError && (error.userErrors ?? []).length > 0;
 }
 
 /** Builds the Shopify customer GID a cache write targets. */
@@ -503,6 +558,7 @@ export interface MetafieldCacheDeps {
 /** The outcome of processing a `writeMetafieldCache` job. */
 export type MetafieldCacheJobOutcome =
   | { status: "skipped_unknown_customer"; customerId: string }
+  | { status: "skipped_owner_missing"; customerId: string; attempts: number }
   | { status: "written"; customerId: string; attempts: number; snapshot: CacheSnapshot }
   | {
       status: "preserved_last_known_good";
@@ -535,6 +591,9 @@ export async function processMetafieldCacheJob(
   const outcome = await deps.writer.write(customerGid(derived.shopifyCustomerId), derived.snapshot);
   if (outcome.status === "written") {
     return { status: "written", customerId, attempts: outcome.attempts, snapshot: outcome.snapshot };
+  }
+  if (outcome.status === "skipped_owner_missing") {
+    return { status: "skipped_owner_missing", customerId, attempts: outcome.attempts };
   }
   return {
     status: "preserved_last_known_good",

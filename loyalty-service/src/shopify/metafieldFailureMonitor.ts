@@ -35,6 +35,13 @@ export interface MetafieldCacheHealth {
   lastFailureAt: string | null;
   lastFailureClass: MetafieldFailureClass | null;
   byClass: Partial<Record<MetafieldFailureClass, number>>;
+  /**
+   * Writes SKIPPED because the Shopify customer no longer exists (deleted in
+   * Shopify; the loyalty row and ledger correctly remain). Expected data, not a
+   * failure: kept out of `failures*` so the watchdog only alerts on real faults.
+   */
+  ownerMissingSinceBoot: number;
+  ownerMissingLast24h: number;
 }
 
 export function classifyMetafieldFailure(error: unknown): MetafieldFailureClass {
@@ -60,6 +67,8 @@ export class CountingMetafieldFailureRecorder implements MetafieldFailureRecorde
   private lastAt: number | null = null;
   private lastClass: MetafieldFailureClass | null = null;
   private readonly byClass: Partial<Record<MetafieldFailureClass, number>> = {};
+  private ownerMissingTotal = 0;
+  private readonly ownerMissingRecent: number[] = [];
 
   constructor(
     private readonly now: () => number = Date.now,
@@ -85,8 +94,19 @@ export class CountingMetafieldFailureRecorder implements MetafieldFailureRecorde
     }
   }
 
+  async recordOwnerMissing(_customerGid: string): Promise<void> {
+    try {
+      this.ownerMissingTotal++;
+      this.ownerMissingRecent.push(this.now());
+      if (this.ownerMissingRecent.length > MAX_TRACKED) this.ownerMissingRecent.shift();
+      this.log(`[metafieldCache] write skipped: customer no longer exists in Shopify\n`);
+    } catch {
+      // MUST NOT throw.
+    }
+  }
   snapshot(): MetafieldCacheHealth {
     const cutoff = this.now() - METAFIELD_FAILURE_WINDOW_MS;
+    while (this.ownerMissingRecent.length && this.ownerMissingRecent[0]! <= cutoff) this.ownerMissingRecent.shift();
     while (this.recent.length && this.recent[0]! <= cutoff) {
       this.recent.shift();
       this.saturated = false;
@@ -98,6 +118,8 @@ export class CountingMetafieldFailureRecorder implements MetafieldFailureRecorde
       lastFailureAt: this.lastAt === null ? null : new Date(this.lastAt).toISOString(),
       lastFailureClass: this.lastClass,
       byClass: { ...this.byClass },
+      ownerMissingSinceBoot: this.ownerMissingTotal,
+      ownerMissingLast24h: this.ownerMissingRecent.length,
     };
   }
 }
