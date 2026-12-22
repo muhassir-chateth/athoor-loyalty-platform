@@ -181,6 +181,11 @@ interface MetafieldsSetData {
  * `metafieldsSet` per call. A resolved promise means the write succeeded; any
  * failure throws (throttle → retryable, else hard) so the writer can retry.
  */
+const CUSTOMER_EXISTS = /* GraphQL */ `
+  query LoyaltyCustomerExists($id: ID!) {
+    customer(id: $id) { id }
+  }
+`;
 const CUSTOMER_METAFIELD_DEFINITIONS = /* GraphQL */ `
   query LoyaltyMetafieldDefinitions($namespace: String!) {
     metafieldDefinitions(first: 50, ownerType: CUSTOMER, namespace: $namespace) {
@@ -242,5 +247,25 @@ export class ShopifyGraphqlMetafieldClient implements CustomerMetafieldClient {
     }));
     const data = await this.transport.request<MetafieldsSetData>(METAFIELDS_SET, { metafields });
     assertNoUserErrors("metafieldsSet", data.metafieldsSet.userErrors);
+  }
+
+  /**
+   * Read-only: does Shopify still hold this customer? Used by the writer only
+   * after a permanent rejection, to tell "customer deleted in Shopify" (an
+   * expected state; the loyalty ledger outlives it) from a real cache failure.
+   * Returns null when the lookup itself fails, so an outage is never mistaken
+   * for a deletion.
+   */
+  async customerExists(customerGid: string): Promise<boolean | null> {
+    try {
+      const data = await this.transport.request<{ customer?: { id?: string } | null }>(CUSTOMER_EXISTS, { id: customerGid });
+      // Only an explicit `customer: null` (no errors) means "Shopify has no such
+      // customer". Any other shape is unknown, never a deletion.
+      if (data.customer === null) return false;
+      if (data.customer && typeof data.customer.id === "string") return true;
+      return null;
+    } catch {
+      return null;
+    }
   }
 }

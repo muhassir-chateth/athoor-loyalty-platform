@@ -51,6 +51,7 @@ import { computeBalance, computeSpendableBalance } from "../ledger/balance.js";
 import type { Queryable } from "../ledger/repository.js";
 import { buildTierSummary, normalizeTier, type Tier } from "../tier/tier.js";
 import { backoffDelayMs, type BackoffParams, type Sleeper } from "./adminGateway.js";
+import { ShopifyAdminRequestError } from "./graphqlClient.js";
 
 /** The Shopify metafield namespace all loyalty display-cache fields live under. */
 export const LOYALTY_METAFIELD_NAMESPACE = "loyalty" as const;
@@ -143,6 +144,13 @@ export interface MetafieldWriteInput {
  */
 export interface CustomerMetafieldClient {
   writeCustomerMetafields(input: MetafieldWriteInput): Promise<void>;
+  /**
+   * OPTIONAL read-only existence check, consulted only after a write was
+   * rejected with a permanent userError. `true` = the customer exists, `false`
+   * = Shopify has no such customer (deleted in Shopify), `null` = unknown (the
+   * lookup itself failed). Clients without it keep the original behaviour.
+   */
+  customerExists?(customerGid: string): Promise<boolean | null>;
 }
 
 /** A recorded metafield-write failure, for reconciliation (Req 15.6). */
@@ -167,6 +175,13 @@ export interface MetafieldWriteFailure {
  */
 export interface MetafieldFailureRecorder {
   recordFailure(failure: MetafieldWriteFailure): Promise<void>;
+  /**
+   * OPTIONAL: a write skipped because the Shopify customer no longer exists.
+   * This is an expected data state (the loyalty row outlives a customer deleted
+   * in Shopify), NOT a cache failure, so it is counted apart from failures.
+   * MUST NOT throw.
+   */
+  recordOwnerMissing?(customerGid: string): Promise<void>;
 }
 
 /**
@@ -185,6 +200,7 @@ export class InMemoryFailureRecorder implements MetafieldFailureRecorder {
 /** The outcome of a single {@link MetafieldCacheWriter.write}. */
 export type MetafieldWriteOutcome =
   | { status: "written"; attempts: number; snapshot: CacheSnapshot }
+  | { status: "skipped_owner_missing"; attempts: number }
   | {
       status: "preserved_last_known_good";
       attempts: number;
@@ -321,7 +337,7 @@ export class MetafieldCacheWriter {
     const maxAttempts = options.maxAttempts ?? this.backoff.maxAttempts;
     const input: MetafieldWriteInput = { customerGid, metafields: snapshotToMetafields(snapshot) };
     let lastError: unknown;
-
+    let attemptsMade = maxAttempts;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         await this.client.writeCustomerMetafields(input);
@@ -330,10 +346,40 @@ export class MetafieldCacheWriter {
         return { status: "written", attempts: attempt, snapshot };
       } catch (err) {
         lastError = err;
+        if (isPermanentWriteRejection(err)) {
+          // Only DETERMINISTIC userErrors (validation, owner, permission codes)
+          // stop early: repeating the identical request returns the identical
+          // rejection, and retrying only spent ~15 s of backoff per customer.
+          // INTERNAL_ERROR / STALE_OBJECT (or a mix containing one) are not
+          // permanent and keep the full backoff budget below.
+          attemptsMade = attempt;
+          break;
+        }
         if (attempt < maxAttempts) {
           // Wait out the backoff before the next attempt (Req 13.5).
           await this.sleep(backoffDelayMs(attempt, this.backoff));
         }
+      }
+    }
+
+    // A permanent rejection may simply mean the customer was deleted in
+    // Shopify while the loyalty row (and its ledger) correctly remains. Ask
+    // Shopify, read-only, once. Only a definite "does not exist" is treated as
+    // a skip; an unknown answer falls through to the normal failure path.
+    if (isOwnerMissingCandidate(lastError) && this.client.customerExists) {
+      let exists: boolean | null = null;
+      try {
+        exists = await this.client.customerExists(customerGid);
+      } catch {
+        exists = null;
+      }
+      if (exists === false) {
+        try {
+          await this.recorder.recordOwnerMissing?.(customerGid);
+        } catch {
+          // Recording must never make the write fatal.
+        }
+        return { status: "skipped_owner_missing", attempts: attemptsMade };
       }
     }
 
@@ -344,16 +390,57 @@ export class MetafieldCacheWriter {
       customerGid,
       attempted: snapshot,
       lastKnownGood: preserved,
-      attempts: maxAttempts,
+      attempts: attemptsMade,
       error: lastError,
     });
     return {
       status: "preserved_last_known_good",
-      attempts: maxAttempts,
+      attempts: attemptsMade,
       lastKnownGood: preserved,
       error: lastError,
     };
   }
+}
+
+/**
+ * `MetafieldsSetUserErrorCode` values that are NOT a deterministic verdict on the
+ * payload (Shopify Admin GraphQL docs): `INTERNAL_ERROR` ("An internal error
+ * occurred") and `STALE_OBJECT` (concurrent modification). These keep the full
+ * retry/backoff budget. Throttling never reaches here: `assertNoUserErrors`
+ * raises it as a separate retryable throttle error.
+ */
+export const TRANSIENT_METAFIELDS_SET_CODES: ReadonlySet<string> = new Set(["INTERNAL_ERROR", "STALE_OBJECT"]);
+
+function userErrorsOf(error: unknown): ReadonlyArray<{ field?: string[] | null; code?: string | null }> {
+  return error instanceof ShopifyAdminRequestError ? error.userErrors ?? [] : [];
+}
+
+/**
+ * True when Shopify rejected the write with userErrors that are ALL
+ * deterministic (validation, owner, permission codes such as INVALID_VALUE,
+ * INVALID_TYPE, APP_NOT_AUTHORIZED, ...). Any transient code, including in a
+ * mixed set, makes the whole rejection retryable. HTTP/network failures carry
+ * no userErrors and keep the full backoff budget. A permanent rejection is still
+ * recorded as a visible failure unless the owner is confirmed missing.
+ */
+export function isPermanentWriteRejection(error: unknown): boolean {
+  const errs = userErrorsOf(error);
+  return errs.length > 0 && errs.every((e) => !TRANSIENT_METAFIELDS_SET_CODES.has(String(e.code ?? "").toUpperCase()));
+}
+
+/**
+ * True only when EVERY userError points at the metafield owner
+ * (`field` ending in `ownerId`, e.g. ["metafields","0","ownerId"], which is what
+ * Shopify returns for a deleted customer: INVALID_VALUE "Owner does not exist.").
+ * Only then is the read-only existence lookup consulted. Validation errors on
+ * other fields, or a mix of owner and non-owner errors, stay visible failures.
+ */
+export function isOwnerMissingCandidate(error: unknown): boolean {
+  const errs = userErrorsOf(error);
+  return (
+    isPermanentWriteRejection(error) &&
+    errs.every((e) => Array.isArray(e.field) && e.field.length > 0 && e.field[e.field.length - 1] === "ownerId")
+  );
 }
 
 /** Builds the Shopify customer GID a cache write targets. */
@@ -503,6 +590,7 @@ export interface MetafieldCacheDeps {
 /** The outcome of processing a `writeMetafieldCache` job. */
 export type MetafieldCacheJobOutcome =
   | { status: "skipped_unknown_customer"; customerId: string }
+  | { status: "skipped_owner_missing"; customerId: string; attempts: number }
   | { status: "written"; customerId: string; attempts: number; snapshot: CacheSnapshot }
   | {
       status: "preserved_last_known_good";
@@ -535,6 +623,9 @@ export async function processMetafieldCacheJob(
   const outcome = await deps.writer.write(customerGid(derived.shopifyCustomerId), derived.snapshot);
   if (outcome.status === "written") {
     return { status: "written", customerId, attempts: outcome.attempts, snapshot: outcome.snapshot };
+  }
+  if (outcome.status === "skipped_owner_missing") {
+    return { status: "skipped_owner_missing", customerId, attempts: outcome.attempts };
   }
   return {
     status: "preserved_last_known_good",
