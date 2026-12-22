@@ -347,10 +347,11 @@ export class MetafieldCacheWriter {
       } catch (err) {
         lastError = err;
         if (isPermanentWriteRejection(err)) {
-          // A userError is Shopify's deterministic verdict on THIS payload and
-          // owner; repeating the identical request returns the identical
-          // rejection. Retrying only spent ~15 s of backoff per customer (the
-          // 16.3 s gaps in the daily reconciliation pass). Stop now.
+          // Only DETERMINISTIC userErrors (validation, owner, permission codes)
+          // stop early: repeating the identical request returns the identical
+          // rejection, and retrying only spent ~15 s of backoff per customer.
+          // INTERNAL_ERROR / STALE_OBJECT (or a mix containing one) are not
+          // permanent and keep the full backoff budget below.
           attemptsMade = attempt;
           break;
         }
@@ -365,7 +366,7 @@ export class MetafieldCacheWriter {
     // Shopify while the loyalty row (and its ledger) correctly remains. Ask
     // Shopify, read-only, once. Only a definite "does not exist" is treated as
     // a skip; an unknown answer falls through to the normal failure path.
-    if (isPermanentWriteRejection(lastError) && this.client.customerExists) {
+    if (isOwnerMissingCandidate(lastError) && this.client.customerExists) {
       let exists: boolean | null = null;
       try {
         exists = await this.client.customerExists(customerGid);
@@ -402,13 +403,44 @@ export class MetafieldCacheWriter {
 }
 
 /**
- * True for a Shopify `userErrors` rejection (validation / owner errors), which
- * is deterministic for a given payload. Throttling is NOT permanent: it is
- * raised as a separate throttle error by `assertNoUserErrors`, and HTTP/network
- * failures carry no userErrors, so both keep the full backoff budget.
+ * `MetafieldsSetUserErrorCode` values that are NOT a deterministic verdict on the
+ * payload (Shopify Admin GraphQL docs): `INTERNAL_ERROR` ("An internal error
+ * occurred") and `STALE_OBJECT` (concurrent modification). These keep the full
+ * retry/backoff budget. Throttling never reaches here: `assertNoUserErrors`
+ * raises it as a separate retryable throttle error.
+ */
+export const TRANSIENT_METAFIELDS_SET_CODES: ReadonlySet<string> = new Set(["INTERNAL_ERROR", "STALE_OBJECT"]);
+
+function userErrorsOf(error: unknown): ReadonlyArray<{ field?: string[] | null; code?: string | null }> {
+  return error instanceof ShopifyAdminRequestError ? error.userErrors ?? [] : [];
+}
+
+/**
+ * True when Shopify rejected the write with userErrors that are ALL
+ * deterministic (validation, owner, permission codes such as INVALID_VALUE,
+ * INVALID_TYPE, APP_NOT_AUTHORIZED, ...). Any transient code, including in a
+ * mixed set, makes the whole rejection retryable. HTTP/network failures carry
+ * no userErrors and keep the full backoff budget. A permanent rejection is still
+ * recorded as a visible failure unless the owner is confirmed missing.
  */
 export function isPermanentWriteRejection(error: unknown): boolean {
-  return error instanceof ShopifyAdminRequestError && (error.userErrors ?? []).length > 0;
+  const errs = userErrorsOf(error);
+  return errs.length > 0 && errs.every((e) => !TRANSIENT_METAFIELDS_SET_CODES.has(String(e.code ?? "").toUpperCase()));
+}
+
+/**
+ * True only when EVERY userError points at the metafield owner
+ * (`field` ending in `ownerId`, e.g. ["metafields","0","ownerId"], which is what
+ * Shopify returns for a deleted customer: INVALID_VALUE "Owner does not exist.").
+ * Only then is the read-only existence lookup consulted. Validation errors on
+ * other fields, or a mix of owner and non-owner errors, stay visible failures.
+ */
+export function isOwnerMissingCandidate(error: unknown): boolean {
+  const errs = userErrorsOf(error);
+  return (
+    isPermanentWriteRejection(error) &&
+    errs.every((e) => Array.isArray(e.field) && e.field.length > 0 && e.field[e.field.length - 1] === "ownerId")
+  );
 }
 
 /** Builds the Shopify customer GID a cache write targets. */

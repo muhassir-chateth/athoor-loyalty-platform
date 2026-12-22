@@ -306,3 +306,84 @@ describe("CountingMetafieldFailureRecorder — owner-missing window", () => {
     expect(r.snapshot()).toMatchObject({ ownerMissingSinceBoot: 1, ownerMissingLast24h: 0, failuresSinceBoot: 0 });
   });
 });
+
+describe("userError classification per MetafieldsSetUserErrorCode (review fix)", () => {
+  const ue = (...errs: Array<{ field?: string[]; code?: string; message?: string }>) => () =>
+    new ShopifyAdminRequestError("Shopify metafieldsSet returned userErrors.", {
+      userErrors: errs.map((e) => ({ field: e.field ?? null, code: e.code ?? null, message: e.message ?? "x" })),
+    });
+  const owner = { field: ["metafields", "0", "ownerId"], code: "INVALID_VALUE", message: "Owner does not exist." };
+  const run = async (err: () => unknown, exists: () => Promise<boolean | null> = async () => false) => {
+    const client = new RejectingClient(err, exists);
+    const recorder = new CountingMetafieldFailureRecorder(() => 1_000, () => {});
+    const { sleep, delays } = sleeper();
+    const outcome = await new MetafieldCacheWriter(client, { sleep, recorder }).write(GID, SNAPSHOT);
+    return { outcome, client, delays, health: recorder.snapshot() };
+  };
+
+  it("INTERNAL_ERROR is transient: full 5 attempts with backoff, no lookup, visible failure", async () => {
+    const r = await run(ue({ field: ["metafields", "0", "value"], code: "INTERNAL_ERROR" }));
+    expect(r.client.writes).toBe(5);
+    expect(r.delays).toEqual([1000, 2000, 4000, 8000]);
+    expect(r.client.lookups).toBe(0);
+    expect(r.outcome.status).toBe("preserved_last_known_good");
+    expect(r.health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0 });
+  });
+
+  it("STALE_OBJECT is transient and keeps retries", async () => {
+    const r = await run(ue({ field: ["metafields", "0", "value"], code: "STALE_OBJECT" }));
+    expect(r.client.writes).toBe(5);
+    expect(r.client.lookups).toBe(0);
+  });
+
+  it("mixed owner + INTERNAL_ERROR: retried as transient, never classified missing", async () => {
+    const r = await run(ue(owner, { field: ["metafields", "1", "value"], code: "INTERNAL_ERROR" }));
+    expect(r.client.writes).toBe(5);
+    expect(r.client.lookups).toBe(0);
+    expect(r.health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0 });
+  });
+
+  it.each(["INVALID_VALUE", "INVALID_TYPE", "TOO_LONG", "BLANK", "CAPABILITY_VIOLATION", "APP_NOT_AUTHORIZED"])(
+    "deterministic %s on a non-owner field: one attempt, no lookup, visible user_error failure",
+    async (code) => {
+      const r = await run(ue({ field: ["metafields", "2", "value"], code }));
+      expect(r.client.writes).toBe(1);
+      expect(r.client.lookups).toBe(0);
+      expect(r.outcome.status).toBe("preserved_last_known_good");
+      expect(r.health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0, lastFailureClass: "user_error" });
+    },
+  );
+
+  it("mixed owner + deterministic validation error: visible failure, not skipped", async () => {
+    const r = await run(ue(owner, { field: ["metafields", "3", "value"], code: "INVALID_TYPE" }));
+    expect(r.client.writes).toBe(1);
+    expect(r.client.lookups).toBe(0);
+    expect(r.health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0 });
+  });
+
+  it("owner errors on every metafield + confirmed missing: skipped, counted separately", async () => {
+    const r = await run(ue(owner, { ...owner, field: ["metafields", "1", "ownerId"] }));
+    expect(r.outcome.status).toBe("skipped_owner_missing");
+    expect(r.client.lookups).toBe(1);
+    expect(r.health).toMatchObject({ failuresSinceBoot: 0, ownerMissingSinceBoot: 1, ownerMissingLast24h: 1 });
+  });
+
+  it("owner error but customer exists: visible failure (existing customers are never skipped)", async () => {
+    const r = await run(ue(owner), async () => true);
+    expect(r.outcome.status).toBe("preserved_last_known_good");
+    expect(r.health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0 });
+  });
+
+  it("owner error with an inconclusive lookup: visible failure, never a confirmed deletion", async () => {
+    const r = await run(ue(owner), async () => null);
+    expect(r.outcome.status).toBe("preserved_last_known_good");
+    expect(r.health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0 });
+  });
+
+  it("userError without a code or field: deterministic, visible, no lookup", async () => {
+    const r = await run(ue({}));
+    expect(r.client.writes).toBe(1);
+    expect(r.client.lookups).toBe(0);
+    expect(r.health).toMatchObject({ failuresSinceBoot: 1, ownerMissingSinceBoot: 0 });
+  });
+});
