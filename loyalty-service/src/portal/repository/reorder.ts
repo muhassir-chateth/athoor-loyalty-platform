@@ -38,8 +38,22 @@ import type {
   PortalReorderUnavailableLine,
 } from "../types.js";
 
-/** Variants read per product to resolve a default. One — the first is the default. */
-export const REORDER_VARIANT_WINDOW = 1;
+/**
+ * Variants read per product. The FIRST node is still the default used for
+ * ordinary lines; the window is wider only so a multipack (a sibling variant of
+ * the same product) can be found and checked for availability.
+ */
+export const REORDER_VARIANT_WINDOW = 5;
+/**
+ * The six multipack variants (Buy 2 / Buy 3). Each is one permanent Shopify
+ * variant with its own discounted price. Reordering one must re-add THAT
+ * multipack at its own current price, never the product's default (single)
+ * variant; if it cannot be bought it is reported unavailable, never substituted.
+ */
+export const REORDER_MULTIPACK_VARIANTS: ReadonlySet<string> = new Set([
+  "54335785992531", "54335786025299", "54336193823059",
+  "54336193855827", "54336177537363", "54336177570131",
+]);
 
 /**
  * The N3 document: the order's lines plus each product's CURRENT default variant.
@@ -64,6 +78,9 @@ export const PORTAL_REORDER_PLAN_QUERY = /* GraphQL */ `
               id
               title
               quantity
+              variant {
+                id
+              }
               product {
                 id
                 status
@@ -99,6 +116,7 @@ export interface ReorderLineItemNode {
   readonly id?: string | null;
   readonly title?: string | null;
   readonly quantity?: number | null;
+  readonly variant?: { readonly id?: string | null } | null;
   readonly product?: ReorderProductNode | null;
 }
 
@@ -161,6 +179,26 @@ export function classifyReorderLine(
   return { addable: { variantId, quantity, title } };
 }
 
+/** The multipack variant this line was bought as, if it was one of the six. */
+export function reorderMultipackVariant(line: ReorderLineItemNode): string | null {
+  const own = numericVariantIdFromGid(line.variant?.id ?? undefined);
+  return own !== null && REORDER_MULTIPACK_VARIANTS.has(own) ? own : null;
+}
+/** Classifies a multipack line against the product's CURRENT variants. No substitution. */
+export function classifyReorderMultipack(
+  line: ReorderLineItemNode,
+  variantId: string,
+): { addable: PortalReorderAddableLine } | { unavailable: PortalReorderUnavailableLine } {
+  const title = typeof line.title === "string" ? line.title : "";
+  const quantity =
+    typeof line.quantity === "number" && Number.isSafeInteger(line.quantity) && line.quantity > 0 ? line.quantity : 1;
+  const product = line.product;
+  const published = !!product && product.status === "ACTIVE" && typeof product.publishedAt === "string" && product.publishedAt !== "";
+  const current = (product?.variants?.nodes ?? []).find(v => numericVariantIdFromGid(v?.id ?? undefined) === variantId);
+  if (!published || !current) return { unavailable: { title, reason: "discontinued" } };
+  if (current.availableForSale !== true) return { unavailable: { title, reason: "out_of_stock" } };
+  return { addable: { variantId, quantity, title } };
+}
 /**
  * Builds the reorder plan for one of the scope's own orders, or `null` when the
  * reference names no order reachable by this scope.
@@ -225,7 +263,8 @@ export async function readScopedReorderPlan(
       const numeric = /(\d{1,20})$/.exec(id)?.[1] ?? "";
       if (!wanted.has(id) && !wanted.has(numeric)) continue;
     }
-    const classified = classifyReorderLine(line);
+    const multipack = reorderMultipackVariant(line);
+    const classified = multipack ? classifyReorderMultipack(line, multipack) : classifyReorderLine(line);
     if ("addable" in classified) {
       addable.push(classified.addable);
     } else {
