@@ -343,6 +343,8 @@ export interface AppDependencies {
   executive?: import("./admin/executive.js").ExecutiveAnalytics;
   finance?: import("./admin/finance.js").FinanceDeps;
   staffOps?: import("./admin/routes.js").AdminRouterOptions["staffOps"];
+  /** Shared bottle pool: console routes and a compact /health block (no counts). */
+  inventory?: import("./inventory/service.js").InventoryPoolService;
   staffOperationsEnabled?: boolean;
   /** Management Console static pages; registered only when supplied (STAFF_CONSOLE_ENABLED). */
   consoleStatic?: import("./console/static.js").ConsoleStaticOptions;
@@ -532,6 +534,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
       marketConfig?: MarketConfigDriftReport;
       channels?: ChannelReachabilityReport;
       metafieldCache?: MetafieldCacheHealth;
+      inventoryPools?: Awaited<ReturnType<import("./inventory/service.js").InventoryPoolService["health"]>>;
     } = { status: "ok", version: API_VERSION };
 
     // WHICH BUILD IS ACTUALLY RUNNING, and WHETHER the enrollment fallback is
@@ -583,6 +586,13 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     // In-memory counters (no I/O): failed loyalty metafield writes since boot / last 24 h.
     if (deps.metafieldCacheHealth) payload.metafieldCache = deps.metafieldCacheHealth.snapshot();
 
+    if (deps.inventory) {
+      try {
+        payload.inventoryPools = await healthBlocks.get("inventoryPools", () => deps.inventory!.health());
+      } catch {
+        // Best-effort: liveness must not depend on the inventory tables.
+      }
+    }
     if (deps.dueWorkStatus) {
       try {
         payload.scheduling = { overdue: await healthBlocks.get("scheduling", () => deps.dueWorkStatus!.listOverdue()) };
@@ -740,6 +750,7 @@ export function buildApp(config: AppConfig, deps: AppDependencies = {}): Fastify
     finance: deps.finance,
     staffOps: deps.staffOps,
     staffOperationsEnabled: deps.staffOperationsEnabled,
+    inventory: deps.inventory,
   });
   if (deps.consoleStatic) {
     app.register(consoleStaticRoutes, deps.consoleStatic);

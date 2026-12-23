@@ -150,11 +150,14 @@ export class ShopifyGraphqlTransport {
     shopDomain: string,
     accessToken: string | (() => Promise<string>),
     fetchImpl: FetchLike = defaultFetch,
+    /** Override for callers that need a newer API (inventory pool: compare-and-set + @idempotent). */
+    apiVersion: string = ADMIN_API_VERSION,
   ) {
     if (!shopDomain) throw new Error("shopDomain is required for the Shopify Admin transport.");
     if (!accessToken) throw new Error("accessToken is required for the Shopify Admin transport.");
     // HTTPS only (Req 11.11). `shopDomain` is the bare host, e.g. `x.myshopify.com`.
-    this.endpoint = `https://${shopDomain}/admin/api/${ADMIN_API_VERSION}/graphql.json`;
+    if (!/^\d{4}-\d{2}$/.test(apiVersion)) throw new Error("invalid Admin API version");
+    this.endpoint = `https://${shopDomain}/admin/api/${apiVersion}/graphql.json`;
     this.tokenSource = accessToken;
     this.fetchImpl = fetchImpl;
   }

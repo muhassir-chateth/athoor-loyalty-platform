@@ -165,6 +165,14 @@ export interface WebhookProcessingDeps {
    * swallowed and the periodic reconciliation job is the safety net (Req 13.7).
    */
   onCacheEnqueueError?: (err: unknown, customerId: string) => void;
+  /**
+   * OPTIONAL shared bottle pool (INVENTORY_POOLS_ENABLED). Records restock claims
+   * and demand and queues a rebalance. Best-effort and isolated: a failure is
+   * reported and never fails or replays the loyalty work; the 5-minute sweep
+   * converges the pools regardless.
+   */
+  inventory?: { onWebhook(job: WebhookJob): Promise<void> };
+  onInventoryError?: (err: unknown, topic: string) => void;
 }
 
 /**
@@ -216,6 +224,9 @@ export async function dispatchWebhookJob(
     // Never moves a balance, so no cache refresh. Errors propagate for retry.
     if (deps.compliance) await handleComplianceJob(job, deps.compliance);
     return;
+  }
+  if (deps.inventory) {
+    await deps.inventory.onWebhook(job).catch((err: unknown) => deps.onInventoryError?.(err, job.topic));
   }
   switch (job.topic) {
     case DRAFT_ORDERS_DELETE: {
