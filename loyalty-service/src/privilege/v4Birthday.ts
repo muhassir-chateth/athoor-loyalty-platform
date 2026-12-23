@@ -104,7 +104,7 @@ export interface BirthdayGateway {
   findBirthdayCode(code: string): Promise<string | null>;
   /** Adds the yearly notification tag (idempotent in Shopify). */
   tagBirthday(shopifyCustomerId: string, tag: string): Promise<void>;
-  writeState(shopifyCustomerId: string, state: { code: string; starts_at: string; expires_at: string; last_valid_date: string; amount_pence: number; min_eligible_pence: number; delivery_included?: boolean; delivery_status?: "active" }): Promise<void>;
+  writeState(shopifyCustomerId: string, state: { code: string; starts_at: string; expires_at: string; last_valid_date: string; amount_pence: number; min_eligible_pence: number; delivery_included?: boolean; delivery_status?: "active"; free_delivery_status?: "active" }): Promise<void>;
   /**
    * Complimentary standard UK delivery (v4BirthdayDelivery.ts). Present only when
    * BIRTHDAY_DELIVERY_ENABLED=true. `ensure` runs before any code is issued, so a
@@ -170,7 +170,7 @@ export async function runBirthdayRewards(deps: BirthdayDeps, limit = 200): Promi
         if (!(await deps.gateway.findBirthdayCode(code))) {
           await deps.gateway.createBirthdayCode(buildBirthdayDiscountInput({ code, customerGid: `gid://shopify/Customer/${c.shopify_customer_id}`, variantGids: variants!.map((v) => v.gid), startsAt: start, endsAt: end }));
         }
-        const delivery = deps.gateway.delivery ? { delivery_included: true, delivery_status: "active" as const } : {};
+        const delivery = deps.gateway.delivery ? { delivery_included: true, delivery_status: "active" as const, free_delivery_status: "active" as const } : {};
         await deps.gateway.writeState(c.shopify_customer_id, { code, starts_at: start.toISOString(), expires_at: end.toISOString(), last_valid_date: londonDate(new Date(end.getTime() - 1)), amount_pence: BIRTHDAY_AMOUNT_PENCE, min_eligible_pence: BIRTHDAY_MIN_ELIGIBLE_PENCE, ...delivery });
         // Delivery first: the yearly tag below is what triggers the birthday email.
         if (deps.gateway.delivery) await deps.gateway.delivery.addTag(c.shopify_customer_id);
