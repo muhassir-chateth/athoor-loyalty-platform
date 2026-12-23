@@ -52,6 +52,30 @@ describe("reorder keeps multipacks as multipacks", () => {
     expect((await plan([line(1, "11111111111111", 3)]))?.addable).toEqual([{ variantId: SINGLE, quantity: 3, title: "IDENTITY" }]);
   });
 
+  it("reports missing, null or malformed historical variants without guessing a bottle", async () => {
+    const unknown = { title: "IDENTITY", quantity: 1, product: IDENTITY };
+    const result = await plan([
+      unknown,
+      { ...unknown, variant: null },
+      { ...unknown, variant: { id: null } },
+      { ...unknown, variant: { id: "invalid" } },
+      line(5, BUY2, 1),
+    ]);
+    expect(result).toEqual({
+      addable: [{ variantId: BUY2, quantity: 1, title: "IDENTITY" }],
+      unavailable: Array.from({ length: 4 }, () => ({ title: "IDENTITY", reason: "discontinued" })),
+    });
+  });
+
+  it("never substitutes a pack for a single if the catalogue order changes", async () => {
+    const reordered = product([[BUY2, true], [SINGLE, true]]);
+    const packOnly = product([[BUY2, true]]);
+    expect(await plan([line(1, SINGLE, 1, reordered), line(2, SINGLE, 1, packOnly)])).toEqual({
+      addable: [{ variantId: SINGLE, quantity: 1, title: "IDENTITY" }],
+      unavailable: [{ title: "IDENTITY", reason: "discontinued" }],
+    });
+  });
+
   it("asks Shopify for the recorded variant and enough sibling variants, and nothing more", () => {
     expect(PORTAL_REORDER_PLAN_QUERY).toMatch(/variant\s*{\s*id\s*}/);
     expect(REORDER_VARIANT_WINDOW).toBe(5);

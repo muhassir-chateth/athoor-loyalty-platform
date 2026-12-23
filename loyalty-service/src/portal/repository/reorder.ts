@@ -10,12 +10,8 @@
  * dropped (Req 6.7): a customer who taps Reorder and gets three of five items
  * must be told which two were missed.
  *
- * ── WHY THE VARIANT IS RE-RESOLVED AND NOT READ OFF THE ORDER ────────────────
- * §7.5: the variant id recorded on a two-year-old order may no longer exist. The
- * recorded line tells us WHAT was bought; only the product's current variants tell
- * us what can be bought today. Reusing the recorded variant would produce a plan
- * that fails at `/cart/add.js` — an error after the tap instead of an honest
- * "discontinued" before it.
+ * Use the order's variant ID to identify a pack, then check current availability.
+ * A missing ID is ambiguous. Never turn it into a purchase of the default bottle.
  *
  * ── THIS IS THE CUSTOMER-SCOPED SECURITY CLASS ───────────────────────────────
  * The document is rooted at `customer(id: $customerGid)`, so a reorder plan
@@ -38,11 +34,7 @@ import type {
   PortalReorderUnavailableLine,
 } from "../types.js";
 
-/**
- * Variants read per product. The FIRST node is still the default used for
- * ordinary lines; the window is wider only so a multipack (a sibling variant of
- * the same product) can be found and checked for availability.
- */
+/** The catalogue has up to three options per fragrance, including both packs. */
 export const REORDER_VARIANT_WINDOW = 5;
 /**
  * The six multipack variants (Buy 2 / Buy 3). Each is one permanent Shopify
@@ -56,7 +48,7 @@ export const REORDER_MULTIPACK_VARIANTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The N3 document: the order's lines plus each product's CURRENT default variant.
+ * The N3 document: the order's lines plus each product's current variants.
  *
  * Rooted at `customer(id: $customerGid)` and using `orders(query:)` rather than
  * `order(id:)`, exactly as N2 does — `shopifyScope.ts` refuses the by-id form.
@@ -166,11 +158,21 @@ export function classifyReorderLine(
     return { unavailable: { title, reason: "discontinued" } };
   }
 
-  const variant = product.variants?.nodes?.[0] ?? null;
+  const originalId = numericVariantIdFromGid(line.variant?.id);
+  if (originalId === null) {
+    return { unavailable: { title, reason: "discontinued" } };
+  }
+
+  const variants = product.variants?.nodes ?? [];
+  const exact = variants.find(v => numericVariantIdFromGid(v?.id) === originalId);
+  // Keep the legacy default for ordinary replacements only. A pack must match
+  // exactly, and a reordered single must never fall back to a pack.
+  const variant = exact ?? variants[0];
   const variantId = numericVariantIdFromGid(variant?.id);
-  if (variant === null || variantId === null) {
-    // Published but with no variant we can name. Not purchasable, and not a
-    // stock problem.
+  if (!variant || variantId === null) {
+    return { unavailable: { title, reason: "discontinued" } };
+  }
+  if (!exact && (REORDER_MULTIPACK_VARIANTS.has(originalId) || REORDER_MULTIPACK_VARIANTS.has(variantId))) {
     return { unavailable: { title, reason: "discontinued" } };
   }
   if (variant.availableForSale !== true) {
@@ -179,26 +181,6 @@ export function classifyReorderLine(
   return { addable: { variantId, quantity, title } };
 }
 
-/** The multipack variant this line was bought as, if it was one of the six. */
-export function reorderMultipackVariant(line: ReorderLineItemNode): string | null {
-  const own = numericVariantIdFromGid(line.variant?.id ?? undefined);
-  return own !== null && REORDER_MULTIPACK_VARIANTS.has(own) ? own : null;
-}
-/** Classifies a multipack line against the product's CURRENT variants. No substitution. */
-export function classifyReorderMultipack(
-  line: ReorderLineItemNode,
-  variantId: string,
-): { addable: PortalReorderAddableLine } | { unavailable: PortalReorderUnavailableLine } {
-  const title = typeof line.title === "string" ? line.title : "";
-  const quantity =
-    typeof line.quantity === "number" && Number.isSafeInteger(line.quantity) && line.quantity > 0 ? line.quantity : 1;
-  const product = line.product;
-  const published = !!product && product.status === "ACTIVE" && typeof product.publishedAt === "string" && product.publishedAt !== "";
-  const current = (product?.variants?.nodes ?? []).find(v => numericVariantIdFromGid(v?.id ?? undefined) === variantId);
-  if (!published || !current) return { unavailable: { title, reason: "discontinued" } };
-  if (current.availableForSale !== true) return { unavailable: { title, reason: "out_of_stock" } };
-  return { addable: { variantId, quantity, title } };
-}
 /**
  * Builds the reorder plan for one of the scope's own orders, or `null` when the
  * reference names no order reachable by this scope.
@@ -263,8 +245,7 @@ export async function readScopedReorderPlan(
       const numeric = /(\d{1,20})$/.exec(id)?.[1] ?? "";
       if (!wanted.has(id) && !wanted.has(numeric)) continue;
     }
-    const multipack = reorderMultipackVariant(line);
-    const classified = multipack ? classifyReorderMultipack(line, multipack) : classifyReorderLine(line);
+    const classified = classifyReorderLine(line);
     if ("addable" in classified) {
       addable.push(classified.addable);
     } else {

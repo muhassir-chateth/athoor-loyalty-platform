@@ -95,6 +95,7 @@ function line(overrides: Record<string, unknown> = {}) {
     id: "gid://shopify/LineItem/11",
     title: "Oud Royale 50ml",
     quantity: 2,
+    variant: { id: "gid://shopify/ProductVariant/4476" },
     product: LIVE_PRODUCT,
     ...overrides,
   };
