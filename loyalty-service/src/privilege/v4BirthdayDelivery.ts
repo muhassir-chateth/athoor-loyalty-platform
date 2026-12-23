@@ -74,7 +74,13 @@ export interface BirthdayRewardState {
   amount_pence: number;
   min_eligible_pence: number;
   delivery_included?: boolean;
+  /**
+   * Historical name: the account card hides the birthday CODE when this is "used" or "expired".
+   * Written "used" only by v4BirthdayRedemption.ts (the code was redeemed) and "expired" at the window end.
+   */
   delivery_status?: "active" | "used" | "expired";
+  /** The complimentary delivery benefit on its own (independent of the code). */
+  free_delivery_status?: "active" | "used" | "expired";
   /** Set by v4BirthdayRedemption.ts after a paid order used the code. */
   redeemed_at?: string;
   redeemed_order_id?: string;
@@ -83,15 +89,15 @@ export interface BirthdayRewardState {
 export interface OrderEvidence { codes: string[]; automaticTitles: string[] }
 
 /**
- * Pure: keep the member's birthday delivery, or release it.
- * Any order in the window that carried the birthday code or received the birthday
- * delivery uses it up (cancelled orders included: Shopify does not hand a used
- * single-use code back either). No valid state, or the window ended, expires it.
+ * Pure: keep the member's complimentary delivery, or release it.
+ * Two independent once-a-year benefits (owner wording, 23 Dec 2026): the 15% code and one
+ * complimentary delivery. Only an order that RECEIVED the birthday delivery uses the delivery
+ * up (cancelled orders included); using the code alone does not. No valid state, or the window
+ * ended, expires it.
  */
 export function deliveryDecision(state: BirthdayRewardState | null, orders: readonly OrderEvidence[], now: Date): "keep" | "used" | "expired" {
   if (!state || !state.code || !state.expires_at || Number.isNaN(Date.parse(state.expires_at))) return "expired";
-  const code = state.code.trim().toUpperCase();
-  const used = orders.some((o) => o.codes.some((c) => c.trim().toUpperCase() === code) || o.automaticTitles.includes(BIRTHDAY_DELIVERY_TITLE));
+  const used = orders.some((o) => o.automaticTitles.includes(BIRTHDAY_DELIVERY_TITLE));
   if (used) return "used";
   if (now.getTime() >= Date.parse(state.expires_at)) return "expired";
   return "keep";
@@ -197,7 +203,10 @@ export async function releaseBirthdayDelivery(gw: BirthdayDeliveryGateway, now: 
       const decision = deliveryDecision(m.state, orders, now);
       if (decision === "keep") continue;
       await gw.removeTag(m.shopifyCustomerId);
-      if (m.state) await gw.writeState(m.shopifyCustomerId, { ...m.state, delivery_status: decision });
+      // The delivery has its own status, so using it never hides a still-valid code on the account card.
+      if (m.state) await gw.writeState(m.shopifyCustomerId, decision === "used"
+        ? { ...m.state, free_delivery_status: "used" }
+        : { ...m.state, free_delivery_status: "expired", delivery_status: m.state.delivery_status === "used" ? "used" : "expired" });
       out[decision] += 1;
     } catch {
       out.failed += 1;

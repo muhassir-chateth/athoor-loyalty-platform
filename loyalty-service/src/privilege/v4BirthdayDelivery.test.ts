@@ -48,8 +48,11 @@ describe("deliveryDecision (single use, 30-day window)", () => {
     expect(deliveryDecision(state(), [], mid)).toBe("keep");
     expect(deliveryDecision(state(), [{ codes: ["ATHOOR15"], automaticTitles: [] }], mid)).toBe("keep");
   });
-  it("is used by an order carrying the birthday code (any case)", () => {
-    expect(deliveryDecision(state(), [{ codes: ["bday-aaaa-bbbb"], automaticTitles: [] }], mid)).toBe("used");
+  it("is NOT used by an order that only carried the birthday code (two independent benefits)", () => {
+    expect(deliveryDecision(state(), [{ codes: ["bday-aaaa-bbbb"], automaticTitles: [] }], mid)).toBe("keep");
+  });
+  it("is used by an order with the code that also received the delivery", () => {
+    expect(deliveryDecision(state(), [{ codes: ["BDAY-AAAA-BBBB"], automaticTitles: [BIRTHDAY_DELIVERY_TITLE] }], mid)).toBe("used");
   });
   it("is used by an order that received the birthday delivery, even without the code", () => {
     expect(deliveryDecision(state(), [{ codes: [], automaticTitles: [BIRTHDAY_DELIVERY_TITLE] }], mid)).toBe("used");
@@ -90,13 +93,15 @@ function fakeDelivery(members: Array<{ id: string; state: BirthdayRewardState | 
 describe("releaseBirthdayDelivery", () => {
   it("releases used and expired deliveries, keeps active ones, records the outcome", async () => {
     const f = fakeDelivery([
-      { id: "1", state: state(), orders: [{ codes: ["BDAY-AAAA-BBBB"], automaticTitles: [] }] },
+      { id: "1", state: state(), orders: [{ codes: [], automaticTitles: [BIRTHDAY_DELIVERY_TITLE] }] },
       { id: "2", state: state({ expires_at: "2027-03-05T00:00:00.000Z" }) },
       { id: "3", state: state() },
+      { id: "4", state: state(), orders: [{ codes: ["BDAY-AAAA-BBBB"], automaticTitles: [] }] },
     ]);
-    expect(await releaseBirthdayDelivery(f.gw, mid)).toEqual({ checked: 3, used: 1, expired: 1, failed: 0 });
+    expect(await releaseBirthdayDelivery(f.gw, mid)).toEqual({ checked: 4, used: 1, expired: 1, failed: 0 });
     expect(f.removed).toEqual(["1", "2"]);
-    expect(f.written.map(([id, s]) => `${id}:${s.delivery_status}`)).toEqual(["1:used", "2:expired"]);
+    // Using the delivery records only the delivery; the code stays visible on the account card.
+    expect(f.written.map(([id, s]) => `${id}:${s.free_delivery_status}:${s.delivery_status}`)).toEqual(["1:used:active", "2:expired:expired"]);
   });
   it("checks only the given member after their paid order", async () => {
     const f = fakeDelivery([{ id: "1", state: state(), orders: [{ codes: [], automaticTitles: [BIRTHDAY_DELIVERY_TITLE] }] }, { id: "2", state: state({ expires_at: "2027-03-05T00:00:00.000Z" }) }]);
