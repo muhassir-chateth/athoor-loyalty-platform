@@ -145,6 +145,8 @@ export interface AdminRouterOptions {
   /** Increment 5: staff management, operation guard, Owner erasure. */
   /** STAFF_OPERATIONS_ENABLED: when false, every staff-session POST is refused at the API (read-only console). */
   staffOperationsEnabled?: boolean;
+  /** Shared bottle pool (INVENTORY_POOLS_ENABLED); routes registered only when supplied. */
+  inventory?: import("../inventory/service.js").InventoryPoolService;
   staffOps?: { admin: import("./staffOps.js").PgStaffAdmin; guard: import("./staffOps.js").OperationGuard; erasure: import("./staffOps.js").CustomerErasure };
 }
 
@@ -292,6 +294,10 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouterOptions
     });
   }
 
+  if (opts.inventory) {
+    const { registerInventoryRoutes } = await import("./inventoryRoutes.js");
+    registerInventoryRoutes(app, opts.inventory);
+  }
   // GET /v1/admin/me — who is signed in and with which role (console bootstrap).
   app.get("/me", async (req) => {
     const c = req.adminCtx!;

@@ -46,6 +46,13 @@ export const ADMIN_PERMISSIONS: Readonly<Record<string, readonly StaffRole[]>> =
   "POST /v1/admin/adjustments": OWNER_MANAGER,
   "POST /v1/admin/credits": OWNER_MANAGER,
   "POST /v1/admin/v4/orders/:orderId/delivered": OWNER_MANAGER,
+  // Shared bottle pool: managers may view, count and adjust; the owner sets it up, resolves quarantine and edits rules.
+  "GET /v1/admin/console/inventory": OWNER_MANAGER,
+  "POST /v1/admin/console/inventory/adjust": OWNER_MANAGER,
+  "POST /v1/admin/console/inventory/run": OWNER_MANAGER,
+  "POST /v1/admin/console/inventory/seed": OWNER,
+  "POST /v1/admin/console/inventory/quarantine": OWNER,
+  "POST /v1/admin/console/inventory/rules": OWNER,
   // Operations — owner only
   "POST /v1/admin/operations/reconciliation": OWNER,
   "POST /v1/admin/operations/migration": OWNER,

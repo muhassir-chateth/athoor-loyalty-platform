@@ -80,6 +80,10 @@ import {
 import { PgWishlistWriteStore } from "./routes/wishlist.js";
 import { PgPortalRedemptionSource } from "./routes/redemptions.js";
 import { ShopifyGraphqlTransport } from "./shopify/graphqlClient.js";
+import { INVENTORY_API_VERSION, ShopifyInventoryGateway } from "./inventory/gateway.js";
+import { PgInventoryStore } from "./inventory/pgStore.js";
+import { runRebalance, type RebalanceDeps } from "./inventory/rebalancer.js";
+import { INVENTORY_REBALANCE_JOB, INVENTORY_SWEEP_JOB, INVENTORY_SWEEP_SECONDS, InventoryPoolService } from "./inventory/service.js";
 import { isV4Active } from "./privilege/ruleVersion.js";
 import { confirmV4DeliveryManually, runV4Maturity } from "./privilege/v4Earning.js";
 import { shopifyDeliveryEvidence, V4_MATURITY_CRON, V4_MATURITY_JOB } from "./privilege/v4Delivery.js";
@@ -357,7 +361,34 @@ async function main(): Promise<void> {
 
   // Shared by the metafield writer below and /health (failed cache writes are visible).
   const metafieldFailures = new CountingMetafieldFailureRecorder();
+  // Shared bottle pool (default OFF). Needs the service's own Admin access with
+  // read/write_inventory and INVENTORY_LOCATION_ID. Writes stay paused until the
+  // owner sets the physical count and un-pauses in the console.
+  let inventoryService: InventoryPoolService | undefined;
+  let inventoryDeps: RebalanceDeps | undefined;
+  let inventoryLog: (e: Record<string, unknown>) => void = (e) => process.stdout.write(JSON.stringify(e) + "\n");
+  if (process.env.INVENTORY_POOLS_ENABLED === "true") {
+    const locationId = (process.env.INVENTORY_LOCATION_ID ?? "").trim();
+    if (!adminToken || !locationId) {
+      process.stderr.write("[inventory] INVENTORY_POOLS_ENABLED=true but the Admin token or INVENTORY_LOCATION_ID is missing; pool disabled\n");
+    } else {
+      const transport = new ShopifyGraphqlTransport(config.shopify.shopDomain, adminToken, undefined, INVENTORY_API_VERSION);
+      const store = new PgInventoryStore(pool);
+      inventoryDeps = { store, gateway: new ShopifyInventoryGateway((q, v) => transport.request(q, v), locationId), log: (e) => inventoryLog(e) };
+      await boss.createQueue(INVENTORY_REBALANCE_JOB);
+      inventoryService = new InventoryPoolService({
+        ...inventoryDeps,
+        // requested_at lets a run already in progress pick up the change even if the queue coalesces this job.
+        enqueueRebalance: async (trigger) => { await store.requestRun(); await boss.send(INVENTORY_REBALANCE_JOB, { trigger }, { singletonKey: "inventory-rebalance", retryLimit: 3, retryDelay: 30 }); },
+      });
+      const deps = inventoryDeps;
+      await boss.work<{ trigger?: string }>(INVENTORY_REBALANCE_JOB, async (jobs) => {
+        for (const j of jobs) await runRebalance(deps, String(j.data?.trigger ?? "queue").slice(0, 60));
+      });
+    }
+  }
   const app = buildApp(config, {
+    inventory: inventoryService,
     metafieldCacheHealth: metafieldFailures,
     stagingAccessAudit: auditPool && auditKey ? {
       key: Buffer.from(auditKey, "hex"),
@@ -709,7 +740,8 @@ async function main(): Promise<void> {
   // that is claimed on the next wake. The domain schedulers below are registered
   // through the identical `schedule(name, cron, handler)` contract and are
   // unchanged; only this adapter differs.
-  const scheduler = new DueWorkScheduler(boss, pool, { intervalsByJob: { [REWARD_CHECKOUT_EXPIRY_JOB]: 3600 } });
+  inventoryLog = (e) => app.log.info(e, "inventory pool");
+  const scheduler = new DueWorkScheduler(boss, pool, { intervalsByJob: { [REWARD_CHECKOUT_EXPIRY_JOB]: 3600, [INVENTORY_SWEEP_JOB]: INVENTORY_SWEEP_SECONDS } });
 
   // ------------------------------------------------------------------------
   // Admin-dependent wiring (gated on the Shopify Admin API token).
@@ -870,6 +902,8 @@ async function main(): Promise<void> {
     ? shopifyBirthdayDeliveryGateway(birthdayDeliveryReq, birthdayDeliveryMaxShippingGbp())
     : undefined;
   await registerWebhookProcessingWorker(boss, {
+    inventory: inventoryService,
+    onInventoryError: (err, topic) => app.log.warn({ err, topic }, "inventory pool webhook intake failed; the sweep will converge"),
     deliveryPrivilege: deliveryPrivilegeEnqueuer,
     birthdayDelivery: birthdayDeliveryGw && birthdayDeliveryEnabled()
       ? async (shopifyCustomerId) => { await releaseBirthdayDelivery(birthdayDeliveryGw, new Date(), shopifyCustomerId); }
@@ -1021,6 +1055,11 @@ async function main(): Promise<void> {
       }, new Date(), confirmDeleted);
       if (results.length) app.log.info({ rewardCheckoutExpiry: results.map((r) => ({ outcome: r.outcome, reason: r.reason })) }, "reward checkout expiry run");
     });
+  }
+  // Shared bottle pool sweep: catches anything a webhook missed (dispatches, Shopify-admin edits, lost deliveries).
+  if (inventoryDeps) {
+    const deps = inventoryDeps;
+    await scheduler.schedule(INVENTORY_SWEEP_JOB, "*/5 * * * *", async () => { await runRebalance(deps, "sweep"); });
   }
   // Retire the analytics cron entry left in `pgboss.schedule` by earlier deploys.
   // This is what stops new jobs being published onto a queue nothing consumes any

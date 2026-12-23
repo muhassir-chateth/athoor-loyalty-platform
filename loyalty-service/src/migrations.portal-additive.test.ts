@@ -620,6 +620,15 @@ const CONSOLE_MIGRATIONS: readonly string[] = [
 const DEFAULT_PRIVILEGE_MIGRATIONS: readonly string[] = [
   "1789400000000_function-default-privileges.ts",
 ];
+/**
+ * SHARED BOTTLE POOL CLASS (inventory). Creates its own operational tables only (no
+ * customer data, no reference to any existing table), seeds its own singleton rows,
+ * adds an append-only trigger to its ledger, locks every table with RLS + REVOKE and
+ * grants only SELECT to the backup role. `down` drops exactly what `up` created.
+ */
+const INVENTORY_MIGRATIONS: readonly string[] = [
+  "1789500000000_inventory-bottle-pool.ts",
+];
 let portalFilenames: string[];
 /** The table-creating family — every portal migration except the widening class. */
 let tableFamilyFilenames: string[];
@@ -651,7 +660,8 @@ beforeAll(async () => {
       !LEDGER_RESERVATION_MIGRATIONS.includes(f) &&
       !PRIVILEGE_V4_MIGRATIONS.includes(f) &&
       !CONSOLE_MIGRATIONS.includes(f) &&
-      !DEFAULT_PRIVILEGE_MIGRATIONS.includes(f),
+      !DEFAULT_PRIVILEGE_MIGRATIONS.includes(f) &&
+      !INVENTORY_MIGRATIONS.includes(f),
   );
 
   // The universe of table names that existed before the portal series. Read as
@@ -797,7 +807,7 @@ describe("discovery — the portal migration surface, found rather than assumed"
     // what stops a migration being excluded from the table family and then never
     // asserted by anything — the failure mode a per-assertion filter would have
     // allowed.
-    expect(loaded.length + widening.length + reservation.length + privilegeV4.length + CONSOLE_MIGRATIONS.length + DEFAULT_PRIVILEGE_MIGRATIONS.length).toBe(portalFilenames.length);
+    expect(loaded.length + widening.length + reservation.length + privilegeV4.length + CONSOLE_MIGRATIONS.length + DEFAULT_PRIVILEGE_MIGRATIONS.length + INVENTORY_MIGRATIONS.length).toBe(portalFilenames.length);
     for (const migration of [...loaded, ...widening, ...reservation, ...privilegeV4]) {
       expect(migration.hasShorthands, `${migration.filename} should export shorthands`).toBe(true);
     }
@@ -810,13 +820,14 @@ describe("discovery — the portal migration surface, found rather than assumed"
     const inPrivilegeV4 = new Set(PRIVILEGE_V4_MIGRATIONS);
     const inConsole = new Set(CONSOLE_MIGRATIONS);
     const inDefaultPrivilege = new Set(DEFAULT_PRIVILEGE_MIGRATIONS);
+    const inInventory = new Set(INVENTORY_MIGRATIONS);
     for (const filename of portalFilenames) {
-      const memberships = [inFamily.has(filename), inWidening.has(filename), inReservation.has(filename), inPrivilegeV4.has(filename), inConsole.has(filename), inDefaultPrivilege.has(filename)].filter(Boolean).length;
+      const memberships = [inFamily.has(filename), inWidening.has(filename), inReservation.has(filename), inPrivilegeV4.has(filename), inConsole.has(filename), inDefaultPrivilege.has(filename), inInventory.has(filename)].filter(Boolean).length;
       expect(memberships, `${filename} belongs to ${memberships} classes, expected exactly 1`).toBe(1);
     }
     // And no declared widening migration is absent from disk — a stale name here
     // would silently shrink the table family's coverage.
-    for (const declared of [...CONSTRAINT_WIDENING_MIGRATIONS, ...LEDGER_RESERVATION_MIGRATIONS, ...PRIVILEGE_V4_MIGRATIONS, ...CONSOLE_MIGRATIONS, ...DEFAULT_PRIVILEGE_MIGRATIONS]) {
+    for (const declared of [...CONSTRAINT_WIDENING_MIGRATIONS, ...LEDGER_RESERVATION_MIGRATIONS, ...PRIVILEGE_V4_MIGRATIONS, ...CONSOLE_MIGRATIONS, ...DEFAULT_PRIVILEGE_MIGRATIONS, ...INVENTORY_MIGRATIONS]) {
       expect(portalFilenames, `${declared} is declared but not on disk`).toContain(declared);
     }
   });
@@ -1537,6 +1548,31 @@ describe("management console migration — staff allow-list, locked down", () =>
   });
   it("down drops only staff_members", () => {
     expect(src().split("export function down")[1]).toMatch(/^\(pgm: MigrationBuilder\): void \{\s*pgm\.sql\(`DROP TABLE staff_members;`\);/);
+  });
+});
+
+describe("shared bottle pool migration — own operational tables, locked down", () => {
+  const src = () => readFileSync(join(migrationsDir, INVENTORY_MIGRATIONS[0]!), "utf8");
+  const upSql = () => src().split("export async function down")[0]!.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, "");
+  it("creates only inventory_* tables and references no existing table", () => {
+    const creates = [...upSql().matchAll(/\bCREATE\s+TABLE\s+([a-z_][a-z0-9_]*)/gi)].map((m) => m[1]!);
+    expect(creates.length).toBe(9);
+    for (const t of creates) expect(t).toMatch(/^inventory_/);
+    for (const m of upSql().matchAll(/\bREFERENCES\s+([a-z_][a-z0-9_]*)/gi)) expect(m[1]).toMatch(/^inventory_/);
+    for (const m of upSql().matchAll(/\b(?:INSERT\s+INTO|UPDATE|ALTER\s+TABLE|ON)\s+([a-z_][a-z0-9_]*)/gi)) if (!/^(inventory_|ALL|%I|FUNCTION|OR)$|^inventory_/i.test(m[1]!)) expect.fail("touches " + m[1]);
+    expect(upSql()).not.toMatch(/\b(DELETE\s+FROM|TRUNCATE|DROP\s+)/i);
+  });
+  it("enables RLS on every table, revokes the API roles and grants only backup SELECT", () => {
+    expect(src()).toMatch(/ENABLE ROW LEVEL SECURITY/);
+    expect(src()).toMatch(/REVOKE ALL ON %I FROM %I/);
+    const grants = [...upSql().matchAll(/\bGRANT\s+[^']*/gi)].map((m) => m[0].trim());
+    expect(grants).toEqual(["GRANT SELECT ON %I TO athoor_backup"]);
+  });
+  it("down drops exactly the tables up creates", () => {
+    expect(src()).toMatch(/DROP TABLE IF EXISTS \$\{\[\.\.\.TABLES\]\.reverse\(\)\.join\(", "\)\}/);
+    const listed = (src().match(/const TABLES = \[([\s\S]*?)\];/)![1]!.match(/"([a-z_]+)"/g) ?? []).map((x) => x.slice(1, -1));
+    const creates = [...upSql().matchAll(/\bCREATE\s+TABLE\s+([a-z_][a-z0-9_]*)/gi)].map((m) => m[1]!);
+    expect(new Set(listed)).toEqual(new Set(creates));
   });
 });
 

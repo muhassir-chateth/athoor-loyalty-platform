@@ -194,6 +194,7 @@
     { id: "audit", t: "Audit history", i: "audit", roles: ["owner", "manager"] },
     { id: "staff", t: "Staff", i: "staff", roles: ["owner"] },
     { id: "finance", t: "Finance", i: "analytics", roles: ["owner"] },
+    { id: "inventory", t: "Inventory", i: "order", roles: ["owner", "manager"] },
   ];
   async function enterConsole() {
     if (jwtClaims(S.access).aal !== "aal2") return mfaStep();
@@ -208,7 +209,7 @@
     if (!S.me) return;
     const [path, qs] = location.hash.slice(2).split("?"); const [sec, arg] = path.split("/");
     for (const a of $("nav").querySelectorAll("a")) { a.removeAttribute("aria-current"); if (a.dataset.s === (sec === "customer" ? "customers" : sec)) a.setAttribute("aria-current", "page"); }
-    const run = { overview: () => overviewView(new URLSearchParams(qs || "")), customers: () => customersView(new URLSearchParams(qs || "")), customer: () => customerView(decodeURIComponent(arg || ""), new URLSearchParams(qs || "")), liabilities: liabilitiesView, analytics: () => analyticsView(new URLSearchParams(qs || "")), audit: auditView, staff: staffView, operations: operationsView, finance: financeView }[sec] || (() => overviewView(new URLSearchParams()));
+    const run = { overview: () => overviewView(new URLSearchParams(qs || "")), customers: () => customersView(new URLSearchParams(qs || "")), customer: () => customerView(decodeURIComponent(arg || ""), new URLSearchParams(qs || "")), liabilities: liabilitiesView, analytics: () => analyticsView(new URLSearchParams(qs || "")), audit: auditView, staff: staffView, operations: operationsView, finance: financeView, inventory: inventoryView }[sec] || (() => overviewView(new URLSearchParams()));
     render(h("p", { class: "muted center pad" }, "Loading…"));
     Promise.resolve(run()).catch((e) => { if (e.message !== "unauthorised") render(h("h1", {}, "Unable to load"), h("p", { class: "err" }, e.message)); });
   }
@@ -423,6 +424,72 @@
         h("div", { class: "panel" }, h("h3", {}, "Tier mix (current)"), bars(tierRows(d), { fmt: int, empty: "No members yet." }))),
       c ? retentionSection(c) : null, liabilityTrend(d.liabilityHistory),
       DEF(d));
+  }
+
+  // ---------- Shared bottle pool (inventory) ----------
+  const INV_KIND = { seed: "Physical count set", stock_take: "Stock take", manual_adjustment: "Adjustment", shopify_decrease: "Left stock (dispatch / cancellation)", return_restock: "Return restocked", quarantine_add: "Held for review", quarantine_accept: "Held bottles accepted", quarantine_discard: "Held bottles discarded" };
+  const INV_RUN = { settled: ["Up to date", "ok"], paused: ["Paused", "ghost"], busy: ["Busy", "ghost"], not_seeded: ["Not started", "warn"], catalogue_invalid: ["Stopped: Shopify set-up", "bad"], unsettled: ["Retrying", "warn"], lease_lost: ["Interrupted", "warn"], error: ["Failed · will retry", "bad"] };
+  const FR = [["GDA", "Gissah D’Aura"], ["OLM", "Old Money"], ["IDE", "Identity"]];
+  async function inventoryView() {
+    const I = await api("/console/inventory");
+    const reload = () => route();
+    const acts = [];
+    if (!S.me.operationsEnabled) acts.push(h("span", { class: "chip ghost" }, "Read-only"));
+    if (I.seeded && canAct("owner", "manager")) {
+      acts.push(h("button", { class: "btn2", type: "button", onclick: () => actionDialog({ title: "Stock take or adjustment",
+        intro: "Count every bottle on the shelf, including bottles packed for orders not yet dispatched. Buy 2, Buy 3 and House Collection stock is calculated from these counts automatically.",
+        fields: [{ name: "fragrance", label: "Fragrance", type: "select", options: FR }, { name: "mode", label: "Change", type: "select", options: [["set", "Stock take: set the count to"], ["add", "Add bottles (delivery, return restocked by hand)"], ["remove", "Remove bottles (damaged, samples, lost)"]] },
+          { name: "bottles", label: "Bottles", type: "number", step: 1, inputmode: "numeric" }, { name: "reason", label: "Reason (required)", type: "textarea" }], confirm: "Record",
+        submit: async (fd, k) => { const n = Number(fd.bottles); if (!Number.isInteger(n) || n < 0) throw new Error("Enter a whole number of bottles."); await apiPost("/console/inventory/adjust", { fragrance: fd.fragrance, mode: fd.mode, bottles: n, reason: fd.reason }, k); reload(); } }) }, icon("points"), "Stock take / adjust"));
+      acts.push(h("button", { class: "btn2", type: "button", onclick: async () => { await apiPost("/console/inventory/run", {}, newKey()); say("Rebalance queued."); setTimeout(reload, 4000); } }, icon("refresh"), "Rebalance now"));
+    }
+    if (I.seeded && canAct("owner")) {
+      acts.push(h("button", { class: "btn2", type: "button", onclick: () => actionDialog({ title: I.paused ? "Resume automatic rebalancing" : "Pause automatic rebalancing",
+        intro: I.paused ? "Pools will be moved in Shopify to match the targets below. Check the targets first." : "Stock keeps being tracked, but nothing is written to Shopify until you resume.", confirm: I.paused ? "Resume" : "Pause",
+        submit: async (_fd, k) => { await apiPost("/console/inventory/rules", { version: I.rulesVersion, rules: { ...I.rules, paused: !I.paused } }, k); reload(); } }) }, I.paused ? "Resume" : "Pause"));
+      acts.push(h("button", { class: "btn2", type: "button", onclick: () => rulesDialog(I, reload) }, "Allocation rules"));
+    }
+    const fr = (k) => (FR.find((f) => f[0] === k) || [k, k])[1];
+    render(head("Inventory", I.seeded ? (I.paused ? h("span", { class: "chip ghost" }, "Paused · tracking only") : h("span", { class: "chip ok" }, "Automatic")) : h("span", { class: "chip warn" }, "Not started")),
+      h("p", { class: "muted small" }, "One shared stock of bottles. Every purchase option has its own pool in Shopify; the pools never add up to more bottles than you hold, so nothing can be oversold. Pools refill automatically after each sale."),
+      I.previewError ? h("div", { class: "notice", role: "status" }, "Shopify could not be read: " + I.previewError) : null,
+      I.alerts.length ? h("div", { class: "section" }, I.alerts.map((a) => h("div", { class: "notice" + (a.level === "critical" ? " bad" : ""), role: "status" }, a.message))) : null,
+      acts.length ? h("div", { class: "rowacts" }, acts) : null,
+      !I.seeded ? seedPanel(I, reload) : null,
+      h("div", { class: "section" }, h("h2", {}, "Bottles"), table([{ t: "Fragrance", v: (r) => r.name }, { t: "Physical count", n: 1, v: (r) => int(r.physical) }, { t: "In open orders", n: 1, v: (r) => int(r.unavailable) }, { t: "Free to sell", n: 1, v: (r) => int(r.free) },
+        { t: "Held for review", n: 1, v: (r) => r.quarantined ? h("span", {}, int(r.quarantined), canAct("owner") ? h("button", { class: "btn2", type: "button", style: "margin-left:8px", onclick: () => quarantineDialog(r, reload) }, "Review") : null) : "0" }], I.fragrances)),
+      h("div", { class: "section" }, h("h2", {}, "Purchase options"), table([{ t: "Option", v: (r) => r.label }, { t: "On sale in Shopify", n: 1, v: (r) => int(r.available) }, { t: "Target", n: 1, v: (r) => (has(r.target) ? int(r.target) : "—") }, { t: "SKU", sm: 1, v: (r) => h("span", { class: "mono" }, r.sku) }], I.options),
+        I.problems.length ? h("p", { class: "err" }, "Not safe to write: " + I.problems.join("; ")) : I.pendingWrites ? h("p", { class: "small muted" }, I.pendingWrites + " pool change(s) waiting" + (I.paused ? " (paused)." : ".")) : null),
+      h("div", { class: "section" }, h("h2", {}, "Count history"), table([{ t: "When", v: (r) => date(r.at) }, { t: "Fragrance", v: (r) => fr(r.fragrance) }, { t: "Change", v: (r) => INV_KIND[r.kind] || r.kind }, { t: "Bottles", n: 1, v: (r) => (r.physicalDelta > 0 ? "+" : "") + r.physicalDelta + (r.quarantineDelta ? " (held " + (r.quarantineDelta > 0 ? "+" : "") + r.quarantineDelta + ")" : "") }, { t: "Count after", n: 1, v: (r) => int(r.physicalAfter) }, { t: "By · reason", sm: 1, v: (r) => r.actor + (r.reason ? " · " + r.reason : "") }], I.ledger, null, { empty: "No changes yet." })),
+      h("div", { class: "section" }, h("h2", {}, "Recent rebalances"), table([{ t: "When", v: (r) => date(r.startedAt) }, { t: "Trigger", sm: 1, v: (r) => r.trigger }, { t: "Result", v: (r) => chipOf(INV_RUN, r.outcome) }, { t: "Pool writes", n: 1, v: (r) => int(r.writes) }], I.runs, null, { empty: "No runs yet." })));
+  }
+  function seedPanel(I, reload) {
+    if (!canAct("owner")) return h("div", { class: "notice", role: "status" }, "The owner must set the physical count to start the bottle pool.");
+    return h("div", { class: "panel section" }, h("h3", {}, "Start: set the physical count"), h("p", { class: "small muted" }, "Count every bottle you hold, including bottles packed for orders not yet dispatched. Rebalancing stays paused until you resume it."),
+      h("button", { class: "btn", type: "button", onclick: () => actionDialog({ title: "Set the physical count", intro: "These become the authoritative bottle counts. Shopify’s current pools are kept until you resume rebalancing.",
+        fields: [...FR.map(([k, n]) => ({ name: k, label: n + " bottles", type: "number", step: 1, inputmode: "numeric" })), { name: "reason", label: "Reason (required)", type: "textarea" }], confirm: "Set count",
+        submit: async (fd, k) => { const c = {}; for (const [kk] of FR) { const n = Number(fd[kk]); if (!Number.isInteger(n) || n < 0) throw new Error("Enter whole numbers of bottles."); c[kk] = n; } await apiPost("/console/inventory/seed", { counts: c, reason: fd.reason }, k); reload(); } }) }, "Set physical count"));
+  }
+  function quarantineDialog(r, reload) {
+    actionDialog({ title: "Bottles held for review · " + r.name, intro: r.quarantined + " bottle(s) appeared in Shopify without a recorded restock (for example a stock edit in Shopify admin, or a return restocked from the Returns screen). They are not on sale. Accept only if they are physically on the shelf.",
+      fields: [{ name: "action", label: "Decision", type: "select", options: [["discard", "Not real: discard"], ["accept", "Real: add to the physical count"]] }, { name: "bottles", label: "Bottles", type: "number", step: 1, value: String(r.quarantined) }, { name: "reason", label: "Reason (required)", type: "textarea" }], confirm: "Confirm",
+      submit: async (fd, k) => { await apiPost("/console/inventory/quarantine", { fragrance: r.key, action: fd.action, bottles: Number(fd.bottles), reason: fd.reason }, k); reload(); } });
+  }
+  function rulesDialog(I, reload) {
+    const R = I.rules; const packs = [["HOUSE", "House Collection sets"], ["GDA-2", "Gissah D’Aura · Buy 2"], ["OLM-2", "Old Money · Buy 2"], ["IDE-2", "Identity · Buy 2"], ["GDA-3", "Gissah D’Aura · Buy 3"], ["OLM-3", "Old Money · Buy 3"], ["IDE-3", "Identity · Buy 3"]];
+    actionDialog({ title: "Allocation rules", intro: "Targets are the pool sizes kept on sale while bottles allow; singles always get the rest. Recent sales can raise a target up to its maximum.",
+      fields: [...packs.map(([k, l]) => ({ name: "t_" + k, label: l + " · target", type: "number", step: 1, value: String(R.pools[k].target) })),
+        ...FR.map(([k, n]) => ({ name: "r_" + k, label: n + " · bottles always kept for singles", type: "number", step: 1, value: String(R.singlesReserve[k]) })),
+        { name: "low", label: "Below this many free bottles of a fragrance, sell it as singles only", type: "number", step: 1, value: String(R.lowStockBottles) },
+        { name: "alert", label: "Low-stock alert at (free bottles)", type: "number", step: 1, value: String(R.alertBottles) }], confirm: "Save rules",
+      submit: async (fd, k) => {
+        const num = (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 0) throw new Error("Enter whole numbers."); return n; };
+        const rules = JSON.parse(JSON.stringify(R));
+        for (const [p] of packs) { const t = num(fd["t_" + p]); rules.pools[p].target = t; if (rules.pools[p].max < t) rules.pools[p].max = t; }
+        for (const [f] of FR) rules.singlesReserve[f] = num(fd["r_" + f]);
+        rules.lowStockBottles = num(fd.low); rules.alertBottles = num(fd.alert);
+        await apiPost("/console/inventory/rules", { version: I.rulesVersion, rules }, k); reload();
+      } });
   }
   // ---------- Increment 5: staff operations ----------
   const ntxt = (v) => (has(v) ? Number(v).toLocaleString("en-GB") : "unavailable");
