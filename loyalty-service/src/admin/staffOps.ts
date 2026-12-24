@@ -30,11 +30,34 @@ export function guardStaffChange(all: StaffRow[], actorStaffId: string | null, t
   return t;
 }
 
-const LIST_WITH_AUTH = `SELECT s.id::text, s.auth_user_id::text, s.email::text, s.display_name, s.role, s.active, s.created_at, s.updated_at, s.created_by,
-  EXISTS (SELECT 1 FROM auth.mfa_factors f WHERE f.user_id = s.auth_user_id AND f.factor_type = 'totp' AND f.status = 'verified') mfa,
+/**
+ * Where the staff console reads Supabase Auth facts (MFA enrolled, last sign-in, user id by email).
+ * Preferred: the narrow read-only views `athoor_staff_auth.*` (five columns, owned by postgres), which the
+ * least-privilege backend role `athoor_app` can read; on Supabase the `auth` schema itself cannot be granted to it.
+ * Fallback: `auth.*` directly (works while the backend still connects as postgres, or before the views exist).
+ * Last resort for the list: no auth facts at all (mfa/last sign-in shown as unknown).
+ */
+export const STAFF_AUTH_SOURCES = [
+  { users: "athoor_staff_auth.users", mfa: "athoor_staff_auth.mfa_factors" },
+  { users: "auth.users", mfa: "auth.mfa_factors" },
+] as const;
+/** Fixed SQL per source (no interpolation), in the same order as STAFF_AUTH_SOURCES. */
+const LIST_WITH_AUTH_SQL = [
+  `SELECT s.id::text, s.auth_user_id::text, s.email::text, s.display_name, s.role, s.active, s.created_at, s.updated_at, s.created_by,
+  EXISTS (SELECT 1 FROM athoor_staff_auth.mfa_factors f WHERE f.user_id = s.auth_user_id AND f.factor_type::text = 'totp' AND f.status::text = 'verified') mfa,
+  (SELECT u.last_sign_in_at FROM athoor_staff_auth.users u WHERE u.id = s.auth_user_id) last_sign_in_at,
+  EXISTS (SELECT 1 FROM test_data_registry r WHERE r.entity_type = 'staff_member' AND r.entity_ref = s.id::text AND r.classification = 'synthetic') is_test
+  FROM staff_members s ORDER BY s.active DESC, s.role, s.display_name`,
+  `SELECT s.id::text, s.auth_user_id::text, s.email::text, s.display_name, s.role, s.active, s.created_at, s.updated_at, s.created_by,
+  EXISTS (SELECT 1 FROM auth.mfa_factors f WHERE f.user_id = s.auth_user_id AND f.factor_type::text = 'totp' AND f.status::text = 'verified') mfa,
   (SELECT u.last_sign_in_at FROM auth.users u WHERE u.id = s.auth_user_id) last_sign_in_at,
   EXISTS (SELECT 1 FROM test_data_registry r WHERE r.entity_type = 'staff_member' AND r.entity_ref = s.id::text AND r.classification = 'synthetic') is_test
-  FROM staff_members s ORDER BY s.active DESC, s.role, s.display_name`;
+  FROM staff_members s ORDER BY s.active DESC, s.role, s.display_name`,
+] as const;
+const USER_BY_EMAIL_SQL = [
+  `SELECT id::text FROM athoor_staff_auth.users WHERE lower(email) = lower($1) LIMIT 1`,
+  `SELECT id::text FROM auth.users WHERE lower(email) = lower($1) LIMIT 1`,
+] as const;
 const LIST_PLAIN = `SELECT s.id::text, s.auth_user_id::text, s.email::text, s.display_name, s.role, s.active, s.created_at, s.updated_at, s.created_by,
   NULL::boolean mfa, NULL::timestamptz last_sign_in_at, false is_test FROM staff_members s ORDER BY s.active DESC, s.role, s.display_name`;
 
@@ -42,7 +65,9 @@ export interface ActorRef { adminUserId: string; staffId: string | null }
 export class PgStaffAdmin {
   constructor(private readonly db: Queryable, private readonly audit: AuditTrailRecorder) {}
   async list(): Promise<StaffRow[]> {
-    let r; try { r = await this.db.query<Record<string, any>>(LIST_WITH_AUTH); } catch { r = await this.db.query<Record<string, any>>(LIST_PLAIN); }
+    let r: { rows: Record<string, any>[] } | undefined;
+    for (const sql of LIST_WITH_AUTH_SQL) { try { r = await this.db.query<Record<string, any>>(sql); break; } catch { /* next source */ } }
+    if (!r) r = await this.db.query<Record<string, any>>(LIST_PLAIN);
     return r.rows.map((x) => ({ id: x.id, authUserId: x.auth_user_id, email: x.email, displayName: x.display_name, role: x.role, active: x.active,
       createdAt: new Date(x.created_at).toISOString(), updatedAt: new Date(x.updated_at).toISOString(), createdBy: x.created_by, isTest: x.is_test === true, mfa: x.mfa, lastSignInAt: x.last_sign_in_at ? new Date(x.last_sign_in_at).toISOString() : null }));
   }
@@ -55,8 +80,11 @@ export class PgStaffAdmin {
   }
   /** Adds an existing Supabase Auth user (invited in Supabase's dashboard) as staff. MFA is still enforced at sign-in. */
   async add(input: { email: string; displayName: string; role: StaffRole }, actor: ActorRef): Promise<StaffRow> {
-    let u; try { u = await this.db.query<{ id: string }>(`SELECT id::text FROM auth.users WHERE lower(email) = lower($1) LIMIT 1`, [input.email]); }
-    catch { throw new StaffAdminError("auth_unavailable", "Supabase Auth users cannot be read from this database.", 503); }
+    let u: { rows: { id: string }[] } | undefined;
+    for (const sql of USER_BY_EMAIL_SQL) {
+      try { u = await this.db.query<{ id: string }>(sql, [input.email]); break; } catch { /* next source */ }
+    }
+    if (!u) throw new StaffAdminError("auth_unavailable", "Supabase Auth users cannot be read from this database.", 503);
     const id = u.rows[0]?.id; if (!id) throw new StaffAdminError("auth_user_not_found", "Invite this email in Supabase Auth first, then add them here.", 404);
     const dup = await this.db.query(`SELECT 1 FROM staff_members WHERE auth_user_id = $1::uuid OR lower(email::text) = lower($2)`, [id, input.email]);
     if (dup.rows.length) throw new StaffAdminError("already_staff", "This person already has a staff record. Change their role or status instead.");
